@@ -76,7 +76,11 @@ class LocalRagEngine:
             body = "\n".join(buffer).strip()
             if len(body) < 35:
                 return
-            sec_match = re.search(r"(Section\s+[\d.]+|Shift-\d+\s+Fix\s+Log\s+#\d+)", current_heading, re.IGNORECASE)
+            sec_match = re.search(
+                r"(Section\s+[\d.]+|§\s*[\d.]+|Shift-\d+\s+Fix\s+Log\s+#\d+)",
+                current_heading,
+                re.IGNORECASE,
+            )
             if not sec_match and len(body) < 280:
                 return  # Skip document preamble header before first section
             if sec_match:
@@ -148,8 +152,13 @@ class LocalRagEngine:
     def load_or_build(self) -> None:
         if DOCS_JSON.exists():
             try:
-                self.documents = json.loads(DOCS_JSON.read_text(encoding="utf-8"))
-                if self.documents:
+                docs_mtime = DOCS_JSON.stat().st_mtime
+                md_files = list(KB_DIR.glob("*.md")) if KB_DIR.exists() else []
+                max_md_mtime = max((p.stat().st_mtime for p in md_files), default=0.0)
+                cached = json.loads(DOCS_JSON.read_text(encoding="utf-8"))
+                has_live_fixes = any(d.get("source_file") == "Live_Self_Learning_Memory.md" for d in cached)
+                if cached and (docs_mtime >= max_md_mtime or has_live_fixes):
+                    self.documents = cached
                     for d in self.documents:
                         d.setdefault("is_new_verified_fix", d.get("source_file") == "Live_Self_Learning_Memory.md")
                     self._rebuild_vectors()
@@ -206,7 +215,9 @@ class LocalRagEngine:
             if machine_line and machine_line.lower() in text_blob:
                 domain_boost += 0.12
             if defect_type and defect_type.lower() in text_blob:
-                domain_boost += 0.18
+                domain_boost += 0.22
+                if defect_type.lower() in doc["heading"].lower():
+                    domain_boost += 0.30  # Exact section heading match (e.g., Short -> Section 3.1)
             if doc.get("is_new_verified_fix") and (
                 (defect_type and defect_type.lower() in text_blob) or base_sim >= 0.12
             ):

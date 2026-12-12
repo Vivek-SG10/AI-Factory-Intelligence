@@ -87,7 +87,7 @@ export default function Header({
             <span
               title={
                 geminiLive
-                  ? 'Connected to Google Gemini 2.5 Flash RAG synthesis'
+                  ? `Connected to Google Gemini RAG synthesis (${systemStatus?.gemini_model || 'gemini-3.5-flash-lite'})`
                   : 'Running deterministic offline RAG synthesis (add GEMINI_API_KEY in .env for live Gemini)'
               }
               className={`px-2.5 py-1 rounded-lg border text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap ${

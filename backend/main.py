@@ -32,10 +32,12 @@ from seed import (
     SNAPSHOT_DIR,
     STORAGE_DIR,
     ensure_storage_dirs,
+    load_real_pcb_manifest,
     render_synthetic_part,
+    resolve_real_pcb_frame,
     seed_database_if_empty,
 )
-from vision import DEFECT_CLASS_MAP, detect_defects
+from vision import DEFECT_CLASS_MAP, PCB_DEFECT_CLASSES, detect_defects
 
 Base.metadata.create_all(bind=engine)
 ensure_storage_dirs()
@@ -77,11 +79,13 @@ SHIFT_6_BASE_UNIT_OFFSET = 1389
 # ---------------------------------------------------------------------------
 class SimulateRequest(BaseModel):
     machine_line: str = "Press Line-02"
-    defect_type: str = "Hairline Scratch"  # Hairline Scratch | Micro-Crack | Surface Burr | CLEAN
+    defect_type: str = "Hairline Scratch"  # Hairline Scratch | Micro-Crack | Surface Burr | Missing Hole | Mouse Bite | Open Circuit | Short | Spur | Spurious Copper | CLEAN
     sku: Optional[str] = None
     batch_id: Optional[str] = None
     serial_number: Optional[str] = None
     sensitivity: str = "medium"  # low | medium | high
+    sample_id: Optional[str] = None
+    use_real_pcb: bool = False
 
 
 class VerifyFeedbackRequest(BaseModel):
@@ -219,6 +223,7 @@ def _build_dashboard_payload(db: Session) -> Dict[str, Any]:
         },
         "system": {
             "gemini_configured": bool(os.getenv("GEMINI_API_KEY", "").strip()),
+            "gemini_model": os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite",
             "llm_mode": "Gemini RAG Live" if os.getenv("GEMINI_API_KEY", "").strip() else "Local Offline RAG",
             "rag_backend": rag_meta["vector_backend"],
         },
@@ -235,6 +240,8 @@ def _run_inspection_pipeline(
     defaults: Dict[str, str],
     hint_defect: Optional[str] = None,
     sensitivity: str = "medium",
+    dataset_source: Optional[str] = None,
+    pcb_mode: bool = False,
 ) -> Dict[str, Any]:
     """Unified 3-Stage execution: Vision + OCR -> History DB + Predictive -> RAG AI Technician."""
     # Save raw image copy alongside annotated snapshot for active learning retrain queue
@@ -245,13 +252,14 @@ def _run_inspection_pipeline(
     # Stage 1A: Parallel OCR metadata + plate ROI localization
     ocr_meta = extract_ocr_metadata(img, defaults=defaults, draw_on_img=False)
 
-    # Stage 1B: Vision defect detection (YOLOv8 or Adaptive OpenCV), excluding physical OCR plate
+    # Stage 1B: Vision defect detection (YOLOv8 or Golden-Template PCB AOI or Adaptive OpenCV)
     exclude = [tuple(ocr_meta["ocr_bbox"])] if ocr_meta.get("plate_detected") else None
     vision_res = detect_defects(
         img,
         exclude_rois=exclude,
         hint_defect=hint_defect,
         sensitivity=sensitivity,
+        pcb_mode=pcb_mode,
     )
 
     # Composite final annotated snapshot (red/orange defect boxes + blue OCR tag/box)
@@ -267,6 +275,10 @@ def _run_inspection_pipeline(
     ocr_meta["yolo_labels"] = vision_res["yolo_labels"]
     ocr_meta["vision_engine"] = vision_res["engine"]
     ocr_meta["sensitivity"] = vision_res["sensitivity"]
+    ocr_meta["pcb_yolo_active"] = bool(vision_res.get("pcb_yolo_active"))
+    ds_src = vision_res.get("dataset_source") or dataset_source
+    if ds_src:
+        ocr_meta["dataset_source"] = ds_src
 
     insp = Inspection(
         timestamp=datetime.now(timezone.utc),
@@ -359,6 +371,7 @@ def health_check() -> Dict[str, Any]:
         "status": "ok",
         "service": "AI Factory Intelligence",
         "gemini_configured": bool(os.getenv("GEMINI_API_KEY", "").strip()),
+        "gemini_model": os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite",
         "rag_backend": rag_info["vector_backend"],
         "rag_chunks": rag_info["total_chunks"],
     }
@@ -369,14 +382,57 @@ def get_dashboard(db: Session = Depends(get_db)) -> Dict[str, Any]:
     return _build_dashboard_payload(db)
 
 
+@app.get("/api/pcb-samples")
+def get_pcb_samples() -> Dict[str, Any]:
+    """List curated real-life PCB showcase images from Kaggle (`akhatova/pcb-defects`)."""
+    return load_real_pcb_manifest()
+
+
 @app.post("/api/inspect/simulate")
 def simulate_inspection(req: SimulateRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
     line = req.machine_line or "Press Line-02"
-    default_sku = "PCB-CTRL-V3" if "01" in line else ("AL-FLANGE-20" if "03" in line else "AL-PLATE-44")
-    default_batch = "B-506" if "01" in line else ("B-412" if "03" in line else "B-409")
+    count_now = db.query(Inspection).count()
+    is_smt_line = "04" in line or "smt" in line.lower()
+    should_use_real_pcb = bool(
+        req.sample_id
+        or req.use_real_pcb
+        or is_smt_line
+        or req.defect_type in PCB_DEFECT_CLASSES
+        or ("01" in line and req.defect_type == "CLEAN")
+    )
+
+    if should_use_real_pcb:
+        pcb_defect_arg = (
+            req.defect_type
+            if (req.defect_type in PCB_DEFECT_CLASSES or req.defect_type == "CLEAN")
+            else "Short"
+        )
+        pcb_img, pcb_meta = resolve_real_pcb_frame(
+            sample_id=req.sample_id,
+            defect_type=pcb_defect_arg,
+            seed_index=count_now,
+        )
+        if pcb_img is not None and pcb_meta is not None:
+            resolved_line = line if ("01" in line or is_smt_line) else "SMT Line-04"
+            sku = req.sku or pcb_meta.get("sku") or "CTRL-BRD-V3"
+            batch_id = req.batch_id or pcb_meta.get("batch_id") or "PCB-712"
+            sn = req.serial_number or f"SN-{40901 + count_now}-PCB"
+            effective_hint = pcb_meta.get("defect_type") or pcb_defect_arg
+            return _run_inspection_pipeline(
+                db,
+                img=pcb_img,
+                defaults={"machine_line": resolved_line, "sku": sku, "batch_id": batch_id, "serial_number": sn},
+                hint_defect=effective_hint,
+                sensitivity=req.sensitivity,
+                dataset_source=pcb_meta.get("source") or "kaggle:akhatova/pcb-defects",
+                pcb_mode=True,
+            )
+
+    default_sku = "CTRL-BRD-V3" if is_smt_line else ("PCB-CTRL-V3" if "01" in line else ("AL-FLANGE-20" if "03" in line else "AL-PLATE-44"))
+    default_batch = "PCB-712" if is_smt_line else ("B-506" if "01" in line else ("B-412" if "03" in line else "B-409"))
     sku = req.sku or default_sku
     batch_id = req.batch_id or default_batch
-    sn = req.serial_number or f"SN-{88412 + db.query(Inspection).count()}-{'CB' if 'PCB' in sku else 'AL'}"
+    sn = req.serial_number or f"SN-{88412 + count_now}-{'PCB' if 'PCB' in sku or 'CTRL-BRD' in sku else 'AL'}"
 
     frame = render_synthetic_part(
         machine_line=line,
@@ -392,6 +448,7 @@ def simulate_inspection(req: SimulateRequest, db: Session = Depends(get_db)) -> 
         defaults={"machine_line": line, "sku": sku, "batch_id": batch_id, "serial_number": sn},
         hint_defect=req.defect_type,
         sensitivity=req.sensitivity,
+        pcb_mode=is_smt_line,
     )
 
 
@@ -411,19 +468,29 @@ async def upload_inspection(
     if img is None:
         raise HTTPException(status_code=400, detail="Invalid image file uploaded.")
 
-    # Normalize large webcam/phone images to clean inspection width while preserving aspect
     h, w = img.shape[:2]
     if w > 1280:
         scale = 1280.0 / float(w)
-        img = cv2.resize(img, (1280, int(round(h * scale))))
+        img = cv2.resize(img, (1280, int(round(h * scale))), interpolation=cv2.INTER_AREA)
 
-    sn = serial_number or f"SN-{88412 + db.query(Inspection).count()}-AL"
+    is_pcb_upload = (
+        "04" in machine_line
+        or "smt" in machine_line.lower()
+        or "pcb" in sku.lower()
+        or "ctrl-brd" in sku.lower()
+    )
+    sn = serial_number or (
+        f"SN-{40901 + db.query(Inspection).count()}-PCB"
+        if is_pcb_upload
+        else f"SN-{88412 + db.query(Inspection).count()}-AL"
+    )
     return _run_inspection_pipeline(
         db,
         img=img,
         defaults={"machine_line": machine_line, "sku": sku, "batch_id": batch_id, "serial_number": sn},
         hint_defect=None,
         sensitivity=sensitivity,
+        pcb_mode=is_pcb_upload,
     )
 
 
@@ -635,6 +702,11 @@ def get_retrain_queue() -> Dict[str, Any]:
     return {"count": len(items), "items": items}
 
 
+def _yolo_names_yaml_block() -> str:
+    ordered = sorted(DEFECT_CLASS_MAP.items(), key=lambda kv: kv[1]["class_id"])
+    return "\n".join(f"  {meta['class_id']}: {name}" for name, meta in ordered)
+
+
 @app.post("/api/retrain/export")
 def export_yolo_dataset() -> Dict[str, Any]:
     items = list(RETRAIN_DIR.glob("*.jpg"))
@@ -643,9 +715,7 @@ def export_yolo_dataset() -> Dict[str, Any]:
         "train: .\n"
         "val: .\n"
         "names:\n"
-        "  0: Hairline Scratch\n"
-        "  1: Micro-Crack\n"
-        "  2: Surface Burr\n"
+        f"{_yolo_names_yaml_block()}\n"
     )
     yaml_path = RETRAIN_DIR / "data.yaml"
     yaml_path.write_text(yaml_text, encoding="utf-8")
@@ -667,9 +737,7 @@ def export_yolo_dataset_zip() -> StreamingResponse:
         "train: images\n"
         "val: images\n"
         "names:\n"
-        "  0: Hairline Scratch\n"
-        "  1: Micro-Crack\n"
-        "  2: Surface Burr\n"
+        f"{_yolo_names_yaml_block()}\n"
     )
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("data.yaml", yaml_text)

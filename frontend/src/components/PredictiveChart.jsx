@@ -116,6 +116,15 @@ export default function PredictiveChart({ predictive }) {
               />
               <Line
                 type="monotone"
+                dataKey="line_04"
+                name="SMT Line-04 (PCB)"
+                stroke="#059669"
+                strokeWidth={2}
+                dot={{ r: 3, fill: '#10b981' }}
+                connectNulls={false}
+              />
+              <Line
+                type="monotone"
                 dataKey="projected_line_02"
                 name="Line-02 Projected"
                 stroke="#dc2626"
@@ -149,10 +158,17 @@ export default function PredictiveChart({ predictive }) {
               • Anomaly Score: {Number(riskScore).toFixed(2)} / 1.0
             </li>
           </ul>
-          <div className="mt-1 pt-2 border-t border-slate-200">
+          <div className="mt-1 pt-2 border-t border-slate-200 space-y-1">
             <p className="text-xs font-bold text-red-600 leading-snug">
               Forecast: {predictive.forecast_message}
             </p>
+            {predictive.smt_line4_drift && predictive.smt_line4_drift.defect_count > 0 && (
+              <p className="text-[11px] font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded px-2 py-1">
+                SMT Line-04 Drift ({predictive.smt_line4_drift.status}):{' '}
+                {predictive.smt_line4_drift.defect_count} PCB alert(s) •{' '}
+                {predictive.smt_line4_drift.rate_per_1k}/1k ({predictive.smt_line4_drift.sku})
+              </p>
+            )}
           </div>
         </div>
       </div>

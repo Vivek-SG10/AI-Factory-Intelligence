@@ -11,8 +11,9 @@ Affordable, camera-based **Edge Computer Vision**, **Parallel OCR Traceability**
                │
                ▼
 Stage 1: Edge Vision & Parallel OCR (backend/vision.py, backend/ocr.py)
-  ├─ YOLOv8 (ultralytics) + OpenCV Adaptive/Canny surface-anomaly detector
-  │   └─ Hairline Scratch, Micro-Crack, Surface Burr + sensitivity slider
+  ├─ YOLOv8 (PCB_MODEL_PATH / defect_yolov8.pt) + Golden-Template PCB AOI + OpenCV analyzer
+  │   ├─ Press Line-02 (Metal Plates): Hairline Scratch, Micro-Crack, Surface Burr
+  │   └─ SMT Line-04 (PCB Assembly): Missing Hole, Mouse Bite, Open Circuit, Short, Spur, Spurious Copper
   └─ EasyOCR + structured regex extractor (Batch ID, Serial, Machine Line, SKU)
       └─ Annotated snapshots saved to backend/storage/snapshots/
                │
@@ -36,8 +37,9 @@ Stage 3: RAG AI Technician & Self-Learning Loop (backend/rag_engine.py, backend/
 
 - `backend/`
   - `main.py` — FastAPI REST API, CORS, static `/storage` mount, demo reset & ZIP export endpoints
-  - `database.py`, `models.py`, `seed.py` — SQLAlchemy models + auto-seeding + synthetic metal-plate generator
-  - `vision.py`, `ocr.py` — YOLOv8/OpenCV defect detector & EasyOCR/regex metadata extractor
+  - `database.py`, `models.py`, `seed.py` — SQLAlchemy models + auto-seeding + synthetic metal-plate generator + real Kaggle PCB manifest loader
+  - `sync_kaggle_pcb.py` — Curates real-life PCB images (`akhatova/pcb-defects`) into `storage/real_pcb_samples/` and exports 6-class YOLOv8 datasets matching `tatianakushniruk/pcb-defect-detection-with-yolov8`
+  - `vision.py`, `ocr.py` — YOLOv8 / Golden-Template PCB AOI / Adaptive OpenCV detector & EasyOCR/regex metadata extractor
   - `predictive.py` — Wear-risk scoring, cluster matching, and `S1`–`S8` defect forecast
   - `rag_engine.py`, `llm_client.py`, `knowledge_base/` — OEM manuals (`OEM_Press_M2_Manual.md`, `OEM_CNC_Cell4_Manual.md`, `OEM_Reflow_Oven_Manual.md`, `Verified_Shift_Fix_Logs.md`), Gemini + offline RAG synthesis
 - `frontend/`
@@ -89,8 +91,8 @@ Open **`http://localhost:5173`** (API docs at **`http://localhost:8000/docs`**).
 
 1. **Inspect & Observe Predictive Spike (`Live Console`)**
    - Point out the seeded plant baseline in the top KPI row (`1,420 Units`, `14 Flagged`, `100% Matched`, `78% ELEVATED`, active `#WO-118`).
-   - Click **`Inject Scratch Defect`** (or switch to **`Live Camera`** / **`Upload Image`** and adjust the **Detection Sensitivity** slider).
-   - Highlight the live annotated defect snapshot (`Hairline Scratch`), 4 extracted OCR metadata cards (`Batch ID`, `Serial`, `Machine`, `SKU`), and the **Failure Trend & Predictive Risk Engine** crossing the Anomaly Threshold with `S7`/`S8` risk projection.
+   - Click **`Inject Scratch Defect`** on **`Press Line-02 (Metal Plates)`**, or switch to **`SMT Line-04 (PCB Assembly)`** and click any **`Load Real PCB Sample`** button (`Short`, `Open Circuit`, `Missing Hole`, `Mouse Bite`, `Spur`, `Spurious Copper`) or open **`Photo Picker (21)`** (sourced from Kaggle **`akhatova/pcb-defects`**).
+   - Highlight the live annotated defect snapshot, 4 extracted OCR metadata cards (`Batch ID`, `Serial`, `Machine`, `SKU`), and the **Failure Trend & Predictive Risk Engine** crossing the Anomaly Threshold with `S7`/`S8` risk projection.
 2. **Inspect the Grounded AI Technician & Work Order (`CORE INNOVATION`)**
    - Show the **Plain-Language Root Cause** citing **`OEM_Press_M2_Manual.md` §4.2 + Shift-4 Fix Log #89** (0.15 mm feeler gauge guide roller check).
    - Point out the numbered **Step-by-Step Repair Procedure** always beginning with mandatory **Lockout/Tagout (LOTO)** safety, plus the auto-generated **Work Order** (`#WO-XXX`, `PRIORITY: HIGH`).

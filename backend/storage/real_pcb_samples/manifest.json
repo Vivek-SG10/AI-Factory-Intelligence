@@ -1,0 +1,790 @@
+{
+  "source": "kaggle:akhatova/pcb-defects",
+  "yolo_kernel_reference": "tatianakushniruk/pcb-defect-detection-with-yolov8",
+  "templates": {
+    "01": "/storage/real_pcb_samples/templates/board_01.jpg",
+    "04": "/storage/real_pcb_samples/templates/board_04.jpg",
+    "05": "/storage/real_pcb_samples/templates/board_05.jpg",
+    "06": "/storage/real_pcb_samples/templates/board_06.jpg",
+    "07": "/storage/real_pcb_samples/templates/board_07.jpg",
+    "08": "/storage/real_pcb_samples/templates/board_08.jpg",
+    "09": "/storage/real_pcb_samples/templates/board_09.jpg",
+    "10": "/storage/real_pcb_samples/templates/board_10.jpg",
+    "11": "/storage/real_pcb_samples/templates/board_11.jpg",
+    "12": "/storage/real_pcb_samples/templates/board_12.jpg"
+  },
+  "count": 21,
+  "samples": [
+    {
+      "id": "clean_board01",
+      "label": "Clean PCB (Board-01)",
+      "defect_type": "CLEAN",
+      "defect_subtitle": "Golden Board Verification Pass",
+      "kaggle_class": "PCB_USED",
+      "board_id": "01",
+      "sku": "CTRL-BRD-V3",
+      "machine_line": "SMT Line-04",
+      "batch_id": "PCB-712",
+      "serial_number": "SN-20901-CB",
+      "filename": "real_pcb_clean_board01.jpg",
+      "image_url": "/storage/real_pcb_samples/samples/real_pcb_clean_board01.jpg",
+      "template_url": "/storage/real_pcb_samples/templates/board_01.jpg",
+      "gt_boxes": [],
+      "source": "kaggle:akhatova/pcb-defects"
+    },
+    {
+      "id": "clean_board04",
+      "label": "Clean PCB (Board-04)",
+      "defect_type": "CLEAN",
+      "defect_subtitle": "Golden Board Verification Pass",
+      "kaggle_class": "PCB_USED",
+      "board_id": "04",
+      "sku": "CTRL-BRD-V3",
+      "machine_line": "SMT Line-04",
+      "batch_id": "PCB-712",
+      "serial_number": "SN-20902-CB",
+      "filename": "real_pcb_clean_board04.jpg",
+      "image_url": "/storage/real_pcb_samples/samples/real_pcb_clean_board04.jpg",
+      "template_url": "/storage/real_pcb_samples/templates/board_04.jpg",
+      "gt_boxes": [],
+      "source": "kaggle:akhatova/pcb-defects"
+    },
+    {
+      "id": "clean_board07",
+      "label": "Clean PCB (Board-07)",
+      "defect_type": "CLEAN",
+      "defect_subtitle": "Golden Board Verification Pass",
+      "kaggle_class": "PCB_USED",
+      "board_id": "07",
+      "sku": "CTRL-BRD-V3",
+      "machine_line": "SMT Line-04",
+      "batch_id": "PCB-712",
+      "serial_number": "SN-20903-CB",
+      "filename": "real_pcb_clean_board07.jpg",
+      "image_url": "/storage/real_pcb_samples/samples/real_pcb_clean_board07.jpg",
+      "template_url": "/storage/real_pcb_samples/templates/board_07.jpg",
+      "gt_boxes": [],
+      "source": "kaggle:akhatova/pcb-defects"
+    },
+    {
+      "id": "missing_hole_board01",
+      "label": "Missing Hole (Board-01)",
+      "defect_type": "Missing Hole",
+      "defect_subtitle": "Missing Via / Drill Hole",
+      "kaggle_class": "Missing_hole",
+      "board_id": "01",
+      "sku": "CTRL-BRD-V3",
+      "machine_line": "SMT Line-04",
+      "batch_id": "PCB-712",
+      "serial_number": "SN-20904-CB",
+      "filename": "real_pcb_missing_hole_board01.jpg",
+      "image_url": "/storage/real_pcb_samples/samples/real_pcb_missing_hole_board01.jpg",
+      "template_url": "/storage/real_pcb_samples/templates/board_01.jpg",
+      "gt_boxes": [
+        [
+          1037,
+          537,
+          1067,
+          561
+        ],
+        [
+          681,
+          141,
+          708,
+          167
+        ],
+        [
+          728,
+          335,
+          758,
+          360
+        ]
+      ],
+      "source": "kaggle:akhatova/pcb-defects"
+    },
+    {
+      "id": "missing_hole_board04",
+      "label": "Missing Hole (Board-04)",
+      "defect_type": "Missing Hole",
+      "defect_subtitle": "Missing Via / Drill Hole",
+      "kaggle_class": "Missing_hole",
+      "board_id": "04",
+      "sku": "CTRL-BRD-V3",
+      "machine_line": "SMT Line-04",
+      "batch_id": "PCB-712",
+      "serial_number": "SN-20905-CB",
+      "filename": "real_pcb_missing_hole_board04.jpg",
+      "image_url": "/storage/real_pcb_samples/samples/real_pcb_missing_hole_board04.jpg",
+      "template_url": "/storage/real_pcb_samples/templates/board_04.jpg",
+      "gt_boxes": [
+        [
+          896,
+          315,
+          917,
+          345
+        ],
+        [
+          887,
+          666,
+          909,
+          689
+        ],
+        [
+          587,
+          400,
+          613,
+          433
+        ]
+      ],
+      "source": "kaggle:akhatova/pcb-defects"
+    },
+    {
+      "id": "missing_hole_board07",
+      "label": "Missing Hole (Board-07)",
+      "defect_type": "Missing Hole",
+      "defect_subtitle": "Missing Via / Drill Hole",
+      "kaggle_class": "Missing_hole",
+      "board_id": "07",
+      "sku": "CTRL-BRD-V3",
+      "machine_line": "SMT Line-04",
+      "batch_id": "PCB-712",
+      "serial_number": "SN-20906-CB",
+      "filename": "real_pcb_missing_hole_board07.jpg",
+      "image_url": "/storage/real_pcb_samples/samples/real_pcb_missing_hole_board07.jpg",
+      "template_url": "/storage/real_pcb_samples/templates/board_07.jpg",
+      "gt_boxes": [
+        [
+          548,
+          321,
+          580,
+          356
+        ],
+        [
+          746,
+          456,
+          777,
+          491
+        ],
+        [
+          956,
+          454,
+          997,
+          497
+        ],
+        [
+          1076,
+          343,
+          1118,
+          377
+        ],
+        [
+          251,
+          133,
+          286,
+          170
+        ]
+      ],
+      "source": "kaggle:akhatova/pcb-defects"
+    },
+    {
+      "id": "mouse_bite_board01",
+      "label": "Mouse Bite (Board-01)",
+      "defect_type": "Mouse Bite",
+      "defect_subtitle": "Board Edge Mouse Bite",
+      "kaggle_class": "Mouse_bite",
+      "board_id": "01",
+      "sku": "CTRL-BRD-V3",
+      "machine_line": "SMT Line-04",
+      "batch_id": "PCB-712",
+      "serial_number": "SN-20907-CB",
+      "filename": "real_pcb_mouse_bite_board01.jpg",
+      "image_url": "/storage/real_pcb_samples/samples/real_pcb_mouse_bite_board01.jpg",
+      "template_url": "/storage/real_pcb_samples/templates/board_01.jpg",
+      "gt_boxes": [
+        [
+          640,
+          385,
+          653,
+          404
+        ],
+        [
+          852,
+          531,
+          863,
+          549
+        ],
+        [
+          1095,
+          375,
+          1105,
+          388
+        ]
+      ],
+      "source": "kaggle:akhatova/pcb-defects"
+    },
+    {
+      "id": "mouse_bite_board04",
+      "label": "Mouse Bite (Board-04)",
+      "defect_type": "Mouse Bite",
+      "defect_subtitle": "Board Edge Mouse Bite",
+      "kaggle_class": "Mouse_bite",
+      "board_id": "04",
+      "sku": "CTRL-BRD-V3",
+      "machine_line": "SMT Line-04",
+      "batch_id": "PCB-712",
+      "serial_number": "SN-20908-CB",
+      "filename": "real_pcb_mouse_bite_board04.jpg",
+      "image_url": "/storage/real_pcb_samples/samples/real_pcb_mouse_bite_board04.jpg",
+      "template_url": "/storage/real_pcb_samples/templates/board_04.jpg",
+      "gt_boxes": [
+        [
+          413,
+          886,
+          458,
+          919
+        ],
+        [
+          794,
+          606,
+          829,
+          644
+        ],
+        [
+          743,
+          477,
+          777,
+          498
+        ]
+      ],
+      "source": "kaggle:akhatova/pcb-defects"
+    },
+    {
+      "id": "mouse_bite_board07",
+      "label": "Mouse Bite (Board-07)",
+      "defect_type": "Mouse Bite",
+      "defect_subtitle": "Board Edge Mouse Bite",
+      "kaggle_class": "Mouse_bite",
+      "board_id": "07",
+      "sku": "CTRL-BRD-V3",
+      "machine_line": "SMT Line-04",
+      "batch_id": "PCB-712",
+      "serial_number": "SN-20909-CB",
+      "filename": "real_pcb_mouse_bite_board07.jpg",
+      "image_url": "/storage/real_pcb_samples/samples/real_pcb_mouse_bite_board07.jpg",
+      "template_url": "/storage/real_pcb_samples/templates/board_07.jpg",
+      "gt_boxes": [
+        [
+          484,
+          240,
+          506,
+          274
+        ],
+        [
+          748,
+          389,
+          770,
+          427
+        ],
+        [
+          849,
+          277,
+          876,
+          303
+        ],
+        [
+          311,
+          408,
+          333,
+          449
+        ],
+        [
+          728,
+          578,
+          766,
+          603
+        ]
+      ],
+      "source": "kaggle:akhatova/pcb-defects"
+    },
+    {
+      "id": "open_circuit_board01",
+      "label": "Open Circuit (Board-01)",
+      "defect_type": "Open Circuit",
+      "defect_subtitle": "Open Trace / Circuit Break",
+      "kaggle_class": "Open_circuit",
+      "board_id": "01",
+      "sku": "CTRL-BRD-V3",
+      "machine_line": "SMT Line-04",
+      "batch_id": "PCB-712",
+      "serial_number": "SN-20910-CB",
+      "filename": "real_pcb_open_circuit_board01.jpg",
+      "image_url": "/storage/real_pcb_samples/samples/real_pcb_open_circuit_board01.jpg",
+      "template_url": "/storage/real_pcb_samples/templates/board_01.jpg",
+      "gt_boxes": [
+        [
+          649,
+          485,
+          668,
+          508
+        ],
+        [
+          452,
+          566,
+          470,
+          582
+        ],
+        [
+          710,
+          197,
+          729,
+          212
+        ]
+      ],
+      "source": "kaggle:akhatova/pcb-defects"
+    },
+    {
+      "id": "open_circuit_board04",
+      "label": "Open Circuit (Board-04)",
+      "defect_type": "Open Circuit",
+      "defect_subtitle": "Open Trace / Circuit Break",
+      "kaggle_class": "Open_circuit",
+      "board_id": "04",
+      "sku": "CTRL-BRD-V3",
+      "machine_line": "SMT Line-04",
+      "batch_id": "PCB-712",
+      "serial_number": "SN-20911-CB",
+      "filename": "real_pcb_open_circuit_board04.jpg",
+      "image_url": "/storage/real_pcb_samples/samples/real_pcb_open_circuit_board04.jpg",
+      "template_url": "/storage/real_pcb_samples/templates/board_04.jpg",
+      "gt_boxes": [
+        [
+          182,
+          912,
+          206,
+          940
+        ],
+        [
+          184,
+          575,
+          209,
+          598
+        ],
+        [
+          250,
+          508,
+          284,
+          537
+        ]
+      ],
+      "source": "kaggle:akhatova/pcb-defects"
+    },
+    {
+      "id": "open_circuit_board07",
+      "label": "Open Circuit (Board-07)",
+      "defect_type": "Open Circuit",
+      "defect_subtitle": "Open Trace / Circuit Break",
+      "kaggle_class": "Open_circuit",
+      "board_id": "07",
+      "sku": "CTRL-BRD-V3",
+      "machine_line": "SMT Line-04",
+      "batch_id": "PCB-712",
+      "serial_number": "SN-20912-CB",
+      "filename": "real_pcb_open_circuit_board07.jpg",
+      "image_url": "/storage/real_pcb_samples/samples/real_pcb_open_circuit_board07.jpg",
+      "template_url": "/storage/real_pcb_samples/templates/board_07.jpg",
+      "gt_boxes": [
+        [
+          760,
+          80,
+          784,
+          103
+        ],
+        [
+          419,
+          165,
+          453,
+          201
+        ],
+        [
+          745,
+          389,
+          774,
+          413
+        ],
+        [
+          428,
+          389,
+          458,
+          410
+        ],
+        [
+          935,
+          391,
+          959,
+          414
+        ]
+      ],
+      "source": "kaggle:akhatova/pcb-defects"
+    },
+    {
+      "id": "short_board01",
+      "label": "Short (Board-01)",
+      "defect_type": "Short",
+      "defect_subtitle": "Solder / Copper Short Bridge",
+      "kaggle_class": "Short",
+      "board_id": "01",
+      "sku": "CTRL-BRD-V3",
+      "machine_line": "SMT Line-04",
+      "batch_id": "PCB-712",
+      "serial_number": "SN-20913-CB",
+      "filename": "real_pcb_short_board01.jpg",
+      "image_url": "/storage/real_pcb_samples/samples/real_pcb_short_board01.jpg",
+      "template_url": "/storage/real_pcb_samples/templates/board_01.jpg",
+      "gt_boxes": [
+        [
+          322,
+          479,
+          349,
+          507
+        ],
+        [
+          227,
+          395,
+          257,
+          421
+        ],
+        [
+          970,
+          464,
+          994,
+          482
+        ]
+      ],
+      "source": "kaggle:akhatova/pcb-defects"
+    },
+    {
+      "id": "short_board04",
+      "label": "Short (Board-04)",
+      "defect_type": "Short",
+      "defect_subtitle": "Solder / Copper Short Bridge",
+      "kaggle_class": "Short",
+      "board_id": "04",
+      "sku": "CTRL-BRD-V3",
+      "machine_line": "SMT Line-04",
+      "batch_id": "PCB-712",
+      "serial_number": "SN-20914-CB",
+      "filename": "real_pcb_short_board04.jpg",
+      "image_url": "/storage/real_pcb_samples/samples/real_pcb_short_board04.jpg",
+      "template_url": "/storage/real_pcb_samples/templates/board_04.jpg",
+      "gt_boxes": [
+        [
+          359,
+          490,
+          395,
+          524
+        ],
+        [
+          571,
+          198,
+          606,
+          235
+        ],
+        [
+          568,
+          636,
+          606,
+          676
+        ]
+      ],
+      "source": "kaggle:akhatova/pcb-defects"
+    },
+    {
+      "id": "short_board07",
+      "label": "Short (Board-07)",
+      "defect_type": "Short",
+      "defect_subtitle": "Solder / Copper Short Bridge",
+      "kaggle_class": "Short",
+      "board_id": "07",
+      "sku": "CTRL-BRD-V3",
+      "machine_line": "SMT Line-04",
+      "batch_id": "PCB-712",
+      "serial_number": "SN-20915-CB",
+      "filename": "real_pcb_short_board07.jpg",
+      "image_url": "/storage/real_pcb_samples/samples/real_pcb_short_board07.jpg",
+      "template_url": "/storage/real_pcb_samples/templates/board_07.jpg",
+      "gt_boxes": [
+        [
+          396,
+          156,
+          442,
+          188
+        ],
+        [
+          175,
+          274,
+          238,
+          322
+        ],
+        [
+          542,
+          383,
+          577,
+          421
+        ],
+        [
+          821,
+          407,
+          864,
+          446
+        ],
+        [
+          837,
+          317,
+          876,
+          353
+        ]
+      ],
+      "source": "kaggle:akhatova/pcb-defects"
+    },
+    {
+      "id": "spur_board01",
+      "label": "Spur (Board-01)",
+      "defect_type": "Spur",
+      "defect_subtitle": "Copper Trace Spur",
+      "kaggle_class": "Spur",
+      "board_id": "01",
+      "sku": "CTRL-BRD-V3",
+      "machine_line": "SMT Line-04",
+      "batch_id": "PCB-712",
+      "serial_number": "SN-20916-CB",
+      "filename": "real_pcb_spur_board01.jpg",
+      "image_url": "/storage/real_pcb_samples/samples/real_pcb_spur_board01.jpg",
+      "template_url": "/storage/real_pcb_samples/templates/board_01.jpg",
+      "gt_boxes": [
+        [
+          609,
+          474,
+          622,
+          488
+        ],
+        [
+          556,
+          533,
+          571,
+          546
+        ],
+        [
+          402,
+          545,
+          416,
+          558
+        ]
+      ],
+      "source": "kaggle:akhatova/pcb-defects"
+    },
+    {
+      "id": "spur_board04",
+      "label": "Spur (Board-04)",
+      "defect_type": "Spur",
+      "defect_subtitle": "Copper Trace Spur",
+      "kaggle_class": "Spur",
+      "board_id": "04",
+      "sku": "CTRL-BRD-V3",
+      "machine_line": "SMT Line-04",
+      "batch_id": "PCB-712",
+      "serial_number": "SN-20917-CB",
+      "filename": "real_pcb_spur_board04.jpg",
+      "image_url": "/storage/real_pcb_samples/samples/real_pcb_spur_board04.jpg",
+      "template_url": "/storage/real_pcb_samples/templates/board_04.jpg",
+      "gt_boxes": [
+        [
+          803,
+          568,
+          831,
+          604
+        ],
+        [
+          418,
+          864,
+          468,
+          890
+        ],
+        [
+          348,
+          509,
+          382,
+          531
+        ]
+      ],
+      "source": "kaggle:akhatova/pcb-defects"
+    },
+    {
+      "id": "spur_board07",
+      "label": "Spur (Board-07)",
+      "defect_type": "Spur",
+      "defect_subtitle": "Copper Trace Spur",
+      "kaggle_class": "Spur",
+      "board_id": "07",
+      "sku": "CTRL-BRD-V3",
+      "machine_line": "SMT Line-04",
+      "batch_id": "PCB-712",
+      "serial_number": "SN-20918-CB",
+      "filename": "real_pcb_spur_board07.jpg",
+      "image_url": "/storage/real_pcb_samples/samples/real_pcb_spur_board07.jpg",
+      "template_url": "/storage/real_pcb_samples/templates/board_07.jpg",
+      "gt_boxes": [
+        [
+          938,
+          362,
+          982,
+          394
+        ],
+        [
+          778,
+          363,
+          810,
+          396
+        ],
+        [
+          541,
+          378,
+          583,
+          397
+        ],
+        [
+          424,
+          98,
+          469,
+          124
+        ],
+        [
+          727,
+          576,
+          772,
+          596
+        ]
+      ],
+      "source": "kaggle:akhatova/pcb-defects"
+    },
+    {
+      "id": "spurious_copper_board01",
+      "label": "Spurious Copper (Board-01)",
+      "defect_type": "Spurious Copper",
+      "defect_subtitle": "Spurious Copper Residue",
+      "kaggle_class": "Spurious_copper",
+      "board_id": "01",
+      "sku": "CTRL-BRD-V3",
+      "machine_line": "SMT Line-04",
+      "batch_id": "PCB-712",
+      "serial_number": "SN-20919-CB",
+      "filename": "real_pcb_spurious_copper_board01.jpg",
+      "image_url": "/storage/real_pcb_samples/samples/real_pcb_spurious_copper_board01.jpg",
+      "template_url": "/storage/real_pcb_samples/templates/board_01.jpg",
+      "gt_boxes": [
+        [
+          691,
+          444,
+          722,
+          464
+        ],
+        [
+          904,
+          474,
+          928,
+          491
+        ],
+        [
+          330,
+          462,
+          354,
+          486
+        ]
+      ],
+      "source": "kaggle:akhatova/pcb-defects"
+    },
+    {
+      "id": "spurious_copper_board04",
+      "label": "Spurious Copper (Board-04)",
+      "defect_type": "Spurious Copper",
+      "defect_subtitle": "Spurious Copper Residue",
+      "kaggle_class": "Spurious_copper",
+      "board_id": "04",
+      "sku": "CTRL-BRD-V3",
+      "machine_line": "SMT Line-04",
+      "batch_id": "PCB-712",
+      "serial_number": "SN-20920-CB",
+      "filename": "real_pcb_spurious_copper_board04.jpg",
+      "image_url": "/storage/real_pcb_samples/samples/real_pcb_spurious_copper_board04.jpg",
+      "template_url": "/storage/real_pcb_samples/templates/board_04.jpg",
+      "gt_boxes": [
+        [
+          324,
+          873,
+          369,
+          900
+        ],
+        [
+          274,
+          515,
+          321,
+          534
+        ],
+        [
+          263,
+          555,
+          276,
+          594
+        ]
+      ],
+      "source": "kaggle:akhatova/pcb-defects"
+    },
+    {
+      "id": "spurious_copper_board07",
+      "label": "Spurious Copper (Board-07)",
+      "defect_type": "Spurious Copper",
+      "defect_subtitle": "Spurious Copper Residue",
+      "kaggle_class": "Spurious_copper",
+      "board_id": "07",
+      "sku": "CTRL-BRD-V3",
+      "machine_line": "SMT Line-04",
+      "batch_id": "PCB-712",
+      "serial_number": "SN-20921-CB",
+      "filename": "real_pcb_spurious_copper_board07.jpg",
+      "image_url": "/storage/real_pcb_samples/samples/real_pcb_spurious_copper_board07.jpg",
+      "template_url": "/storage/real_pcb_samples/templates/board_07.jpg",
+      "gt_boxes": [
+        [
+          430,
+          108,
+          488,
+          131
+        ],
+        [
+          410,
+          436,
+          479,
+          459
+        ],
+        [
+          640,
+          388,
+          667,
+          434
+        ],
+        [
+          701,
+          361,
+          722,
+          406
+        ],
+        [
+          818,
+          441,
+          871,
+          461
+        ]
+      ],
+      "source": "kaggle:akhatova/pcb-defects"
+    }
+  ]
+}

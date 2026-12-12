@@ -24,6 +24,7 @@ async function request(path, options = {}) {
 export const api = {
   getHealth: () => request('/api/health'),
   getDashboard: () => request('/api/dashboard'),
+  getPcbSamples: () => request('/api/pcb-samples'),
   simulateInspection: (payload) =>
     request('/api/inspect/simulate', {
       method: 'POST',

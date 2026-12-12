@@ -5,7 +5,7 @@ import json
 import random
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -20,12 +20,62 @@ STORAGE_DIR = BASE_DIR / "storage"
 SNAPSHOT_DIR = STORAGE_DIR / "snapshots"
 SIM_DIR = STORAGE_DIR / "simulator_samples"
 RETRAIN_DIR = STORAGE_DIR / "retrain_queue"
+REAL_PCB_DIR = STORAGE_DIR / "real_pcb_samples"
+REAL_PCB_TEMPLATES_DIR = REAL_PCB_DIR / "templates"
+REAL_PCB_SAMPLES_DIR = REAL_PCB_DIR / "samples"
+REAL_PCB_MANIFEST = REAL_PCB_DIR / "manifest.json"
 
 
 def ensure_storage_dirs() -> None:
     SNAPSHOT_DIR.mkdir(parents=True, exist_ok=True)
     SIM_DIR.mkdir(parents=True, exist_ok=True)
     RETRAIN_DIR.mkdir(parents=True, exist_ok=True)
+    REAL_PCB_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def load_real_pcb_manifest() -> Dict[str, Any]:
+    """Load curated real Kaggle PCB showcase catalog (`akhatova/pcb-defects`)."""
+    if not REAL_PCB_MANIFEST.exists():
+        return {"source": "kaggle:akhatova/pcb-defects", "count": 0, "samples": [], "templates": {}}
+    try:
+        return json.loads(REAL_PCB_MANIFEST.read_text(encoding="utf-8"))
+    except Exception:
+        return {"source": "kaggle:akhatova/pcb-defects", "count": 0, "samples": [], "templates": {}}
+
+
+def resolve_real_pcb_frame(
+    sample_id: Optional[str] = None,
+    defect_type: Optional[str] = None,
+    seed_index: int = 0,
+) -> Tuple[Optional[np.ndarray], Optional[Dict[str, Any]]]:
+    """Resolve and load a real-life Kaggle PCB photograph matching `sample_id` or `defect_type`."""
+    manifest = load_real_pcb_manifest()
+    samples = manifest.get("samples") or []
+    if not samples:
+        return None, None
+
+    chosen: Optional[Dict[str, Any]] = None
+    if sample_id:
+        chosen = next((s for s in samples if s.get("id") == sample_id), None)
+
+    if chosen is None and defect_type:
+        low_def = defect_type.strip().lower()
+        matches = [s for s in samples if (s.get("defect_type") or "").strip().lower() == low_def]
+        if matches:
+            chosen = matches[seed_index % len(matches)]
+
+    if chosen is None:
+        non_clean = [s for s in samples if s.get("defect_type") != "CLEAN"]
+        pool = non_clean or samples
+        chosen = pool[seed_index % len(pool)]
+
+    img_path = REAL_PCB_SAMPLES_DIR / str(chosen.get("filename", ""))
+    if not img_path.exists():
+        return None, None
+    img = cv2.imread(str(img_path))
+    if img is None:
+        return None, None
+    return img, chosen
 
 
 def render_synthetic_part(
@@ -163,7 +213,13 @@ def _ensure_baseline_snapshots() -> tuple[dict, dict]:
 
     clean_snap_path = SNAPSHOT_DIR / "snap_seed_clean.jpg"
     if not clean_snap_path.exists():
-        clean_img = render_synthetic_part("Line-01", "PCB-CTRL-V3", "B-501", "SN-20941-CB", "CLEAN", seed_val=11)
+        real_clean_path = REAL_PCB_TEMPLATES_DIR / "board_01.jpg"
+        if real_clean_path.exists():
+            clean_img = cv2.imread(str(real_clean_path))
+        else:
+            clean_img = None
+        if clean_img is None:
+            clean_img = render_synthetic_part("Line-01", "PCB-CTRL-V3", "B-501", "SN-20941-CB", "CLEAN", seed_val=11)
         extract_ocr_metadata(clean_img, defaults={"machine_line": "Line-01", "sku": "PCB-CTRL-V3", "batch_id": "B-501", "serial_number": "SN-20941-CB"}, draw_on_img=True)
         cv2.imwrite(str(clean_snap_path), clean_img)
 

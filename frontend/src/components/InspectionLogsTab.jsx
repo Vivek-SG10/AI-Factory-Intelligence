@@ -30,6 +30,7 @@ export default function InspectionLogsTab({ inspections, onFlagFalsePositive }) 
         >
           <option value="ALL">All Machine Lines</option>
           <option value="Press Line-02">Press Line-02</option>
+          <option value="SMT Line-04">SMT Line-04 (PCB)</option>
           <option value="Line-01">Line-01</option>
           <option value="Line-03">Line-03</option>
         </select>

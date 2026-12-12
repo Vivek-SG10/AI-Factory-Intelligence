@@ -1,15 +1,62 @@
-"""Stage 3: Gemini 2.5 Flash Reasoning Client with Deterministic RAG-Grounded Fallback."""
+"""Stage 3: Google Gemini Reasoning Client with Deterministic RAG-Grounded Fallback."""
 from __future__ import annotations
 
 import json
 import logging
 import os
 import re
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 from dotenv import load_dotenv
 
-load_dotenv()
+load_dotenv(dotenv_path=Path(__file__).resolve().parent / ".env", override=False)
 logger = logging.getLogger(__name__)
+
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+
+
+def _strip_json_fences(raw_text: str) -> str:
+    txt = (raw_text or "").strip()
+    if txt.startswith("```"):
+        txt = re.sub(r"^```(?:json)?\s*", "", txt, flags=re.IGNORECASE)
+        txt = re.sub(r"\s*```$", "", txt)
+    return txt.strip()
+
+
+def _call_gemini_structured(api_key: str, model_name: str, prompt: str, temperature: float = 0.15) -> tuple[Dict[str, Any], str]:
+    """Call Google Gemini structured JSON API with automatic cascade if configured model is deprecated/404."""
+    from google import genai  # type: ignore
+
+    client = genai.Client(api_key=api_key)
+    candidates: List[str] = []
+    for m in [model_name, DEFAULT_GEMINI_MODEL, "gemini-3.5-flash"]:
+        m_clean = (m or "").strip()
+        if m_clean and m_clean not in candidates:
+            candidates.append(m_clean)
+
+    last_exc: Optional[Exception] = None
+    for cand in candidates:
+        try:
+            response = client.models.generate_content(
+                model=cand,
+                contents=prompt,
+                config={"response_mime_type": "application/json", "temperature": temperature},
+            )
+            parsed = json.loads(_strip_json_fences(response.text or ""))
+            if not isinstance(parsed, dict):
+                raise ValueError("Expected JSON object from Gemini")
+            return parsed, cand
+        except Exception as exc:
+            last_exc = exc
+            msg = str(exc)
+            # Cascade only on model not-found/deprecation (404); fail fast on quota/network/auth errors
+            if "404" in msg or "NOT_FOUND" in msg:
+                logger.warning("Gemini model '%s' unavailable (%s); trying next model.", cand, msg[:120])
+                continue
+            raise
+    if last_exc is not None:
+        raise last_exc
+    raise RuntimeError("No Gemini model candidates succeeded.")
 
 
 def _extract_verified_note(chunk: Dict[str, Any]) -> str:
@@ -43,17 +90,23 @@ def _extract_sop_steps_from_chunk(chunk: Dict[str, Any]) -> List[str]:
 
 
 def _enforce_loto_first(steps: List[str], machine_line: str) -> List[str]:
-    """Guarantee Lockout/Tagout (LOTO) safety isolation is always Step 1."""
+    """Guarantee Lockout/Tagout (LOTO) safety isolation (and ESD check on SMT PCB lines) is always Step 1."""
     cleaned = [str(s).strip() for s in steps if str(s).strip()]
+    is_pcb_line = "04" in machine_line or "01" in machine_line or "smt" in machine_line.lower()
     if not cleaned:
+        if is_pcb_line:
+            return [
+                f"Verify ESD wrist-strap grounding (< 10 MOhm) and engage Lockout/Tagout (LOTO) on {machine_line} before inspection."
+            ]
         return [
             f"Engage Lockout/Tagout (LOTO) on {machine_line} and verify zero mechanical/electrical energy before service."
         ]
     first_low = cleaned[0].lower()
     if "loto" not in first_low and "lockout" not in first_low:
+        prefix = "Verify ESD wrist-strap grounding & engage " if is_pcb_line else "Engage "
         cleaned.insert(
             0,
-            f"Engage Lockout/Tagout (LOTO) on {machine_line} and isolate power/hydraulics before opening guards.",
+            f"{prefix}Lockout/Tagout (LOTO) on {machine_line} and isolate power/hydraulics before opening guards.",
         )
     return cleaned
 
@@ -95,7 +148,87 @@ def _deterministic_rag_diagnosis(
     citation_str = " + ".join(citations) if citations else "OEM Press-M2 Manual Section 4.2 + Shift-4 Fix Log #89"
 
     # Determine domain-specific engineering baseline grounded in OEM manuals
-    if "PCB" in sku.upper() or "01" in machine_line:
+    if defect_type == "Short":
+        base_root = (
+            f"AOI detected PCB Short / Solder Bridge ({cluster_count} events on {sku}, Batch {batch_id}) "
+            f"caused by stencil aperture solder paste bleed, reflow thermal overshoot (> 252 deg C), or under-etched copper bridges on {machine_line}."
+        )
+        base_steps = _extract_sop_steps_from_chunk(top_manual) if top_manual else []
+        if len(base_steps) < 3:
+            base_steps = [
+                f"Verify ESD wrist-strap grounding and engage Lockout/Tagout (LOTO) on {machine_line} stencil carriage and reflow breaker.",
+                "Clean stencil apertures/under-wipe roll and verify squeegee blade pressure (6.5 kg nominal) to stop paste bleed.",
+                "Recalibrate convection reflow profile soak (150-185 deg C) & peak (242 deg C) on profiler board.",
+                f"Re-inspect 3 verification boards ({sku}, Batch {batch_id}) under AOI; confirm 0 Short bridges.",
+            ]
+        target_asset = f"{machine_line} (Stencil Printer & Reflow Oven)"
+        assigned_team = "SMT Process & AOI Engineering"
+        impact_prevented = "Prevents fine-pitch IC electrical shorts & board scrap"
+    elif defect_type == "Open Circuit":
+        base_root = (
+            f"AOI detected PCB Open Circuit trace break ({cluster_count} events on {sku}, Batch {batch_id}) "
+            f"indicating copper etching over-exposure in CuCl2 chamber or UV photoresist pinhole damage on {machine_line}."
+        )
+        base_steps = _extract_sop_steps_from_chunk(top_manual) if top_manual else []
+        if len(base_steps) < 3:
+            base_steps = [
+                f"Verify ESD grounding and engage Lockout/Tagout (LOTO) on {machine_line} etching drive and UV shutter interlock.",
+                "Audit CuCl2 conveyor dwell speed (2.4 m/min spec) and inspect UV phototool film mask for scratches.",
+                f"Quarantine suspect panels in Batch {batch_id} for flying-probe open-net continuity verification.",
+                f"Inspect 3 freshly etched {sku} panels under AOI; confirm 0 Open Circuit breaks.",
+            ]
+        target_asset = f"{machine_line} (Copper Etch & UV Exposure Cell)"
+        assigned_team = "PCB Fabrication & AOI Engineering"
+        impact_prevented = "Prevents open-trace field failures & downstream SMT scrap"
+    elif defect_type == "Missing Hole":
+        base_root = (
+            f"AOI detected PCB Missing Hole ({cluster_count} events on {sku}, Batch {batch_id}) "
+            f"caused by CNC PCB carbide micro-drill bit breakage (exceeded hit limit) and missed broken-tool optical sensor stop on {machine_line}."
+        )
+        base_steps = _extract_sop_steps_from_chunk(top_manual) if top_manual else []
+        if len(base_steps) < 3:
+            base_steps = [
+                f"Verify ESD controls and engage Lockout/Tagout (LOTO) on {machine_line} CNC PCB drill spindle before opening guard.",
+                "Replace fractured 0.3-0.8 mm carbide drill bit, clean ER-11 collet, and reset hit counter (< 1,500 hits).",
+                "Test optical broken-tool laser sensor interlock to halt Z-axis feed on bit fracture.",
+                f"Drill & AOI-verify 1 {sku} verification coupon; confirm 0 Missing Hole flags.",
+            ]
+        target_asset = f"{machine_line} (CNC PCB Micro-Drill Cell)"
+        assigned_team = "PCB Drilling & Tooling Team"
+        impact_prevented = "Prevents un-drilled via scrap & failed through-hole insertion"
+    elif defect_type == "Mouse Bite":
+        base_root = (
+            f"AOI detected PCB Mouse Bite edge notches ({cluster_count} events on {sku}, Batch {batch_id}) "
+            f"pointing to depaneling router bit wear, high spindle chatter, or loose panel hold-down pins on {machine_line}."
+        )
+        base_steps = _extract_sop_steps_from_chunk(top_manual) if top_manual else []
+        if len(base_steps) < 3:
+            base_steps = [
+                f"Verify ESD wrist-strap and engage Lockout/Tagout (LOTO) on {machine_line} depaneling router spindle.",
+                "Swap worn 2.0 mm diamond-cut router bit and verify collet runout TIR < 0.015 mm.",
+                "Tighten breakaway tab fixture pins and confirm vacuum table hold-down >= -65 kPa.",
+                f"Run 3 {sku} panels through AOI perimeter check; confirm 0 Mouse Bite notches.",
+            ]
+        target_asset = f"{machine_line} (PCB Depaneling Router Station)"
+        assigned_team = "SMT Mechanical & Routing Team"
+        impact_prevented = "Prevents edge-trace damage & mechanical housing fitment rejects"
+    elif defect_type in ("Spur", "Spurious Copper"):
+        base_root = (
+            f"AOI detected PCB {defect_type} copper anomaly ({cluster_count} events on {sku}, Batch {batch_id}) "
+            f"triggered by etchant tank chemistry drift (CuCl2 ORP < 500 mV) or photoresist dust masking on {machine_line}."
+        )
+        base_steps = _extract_sop_steps_from_chunk(top_manual) if top_manual else []
+        if len(base_steps) < 3:
+            base_steps = [
+                f"Verify ESD grounding, chemical PPE, and engage Lockout/Tagout (LOTO) on {machine_line} etching manifold pump.",
+                "Rebalance CuCl2 etchant ORP (520-560 mV) & Specific Gravity (1.30) and flush clogged spray nozzles (1.8 bar).",
+                "Wipe UV Mylar exposure glass with IPA and verify 5-micron rinse filter integrity.",
+                f"Re-inspect 3 {sku} boards (Batch {batch_id}) under AOI; confirm 0 {defect_type} artifacts.",
+            ]
+        target_asset = f"{machine_line} (Chemical Etch Tank & UV Exposure Stage)"
+        assigned_team = "PCB Fabrication & Wet Process Team"
+        impact_prevented = "Prevents inter-trace creepage shorts & etchant batch rejects"
+    elif "PCB" in sku.upper() or "CTRL-BRD" in sku.upper() or "04" in machine_line or "01" in machine_line:
         base_root = (
             f"Recurring {defect_type.lower()} pattern ({cluster_count} units on {sku}, Batch {batch_id}) "
             f"points to stencil under-wipe paste smearing or transfer rail pinch on {machine_line}."
@@ -205,11 +338,11 @@ def generate_ai_technician_brief(
 ) -> Dict[str, Any]:
     """
     Generate structured AI Technician root cause, LOTO-first repair procedure, and work-order brief.
-    Uses Google Gemini (`google-genai`, `gemini-2.5-flash`) when GEMINI_API_KEY is configured,
+    Uses Google Gemini (`google-genai`, default `gemini-3.5-flash-lite`) when GEMINI_API_KEY is configured,
     strictly grounded in retrieved RAG chunks, with deterministic offline RAG synthesis fallback.
     """
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
-    model_name = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+    model_name = os.getenv("GEMINI_MODEL", DEFAULT_GEMINI_MODEL).strip() or DEFAULT_GEMINI_MODEL
 
     if not api_key:
         return _deterministic_rag_diagnosis(
@@ -217,9 +350,6 @@ def generate_ai_technician_brief(
         )
 
     try:
-        from google import genai  # type: ignore
-
-        client = genai.Client(api_key=api_key)
         new_fix_chunks = [
             c for c in retrieved_chunks
             if c.get("is_new_verified_fix") or c.get("source_file") == "Live_Self_Learning_Memory.md"
@@ -231,7 +361,7 @@ def generate_ai_technician_brief(
         prompt = f"""You are the AI Technician for an industrial manufacturing floor.
 STRICT GROUNDING RULES:
 1. Ground your diagnosis and repair steps ONLY in the retrieved OEM manuals and verified shift fix logs provided below. Do not invent external specs or unsafe shortcuts.
-2. Step 1 of step_by_step_repair_procedure MUST ALWAYS be Lockout/Tagout (LOTO) safety isolation.
+2. Step 1 of step_by_step_repair_procedure MUST ALWAYS be Lockout/Tagout (LOTO) safety isolation (and ESD wrist-strap grounding on SMT/PCB lines).
 3. If any retrieved chunk has NewVerifiedFix=True (from Live_Self_Learning_Memory.md), you MUST explicitly cite its Fix ID in retrieved_source_citation AND incorporate the technician's exact verified repair action in plain_language_root_cause and step_by_step_repair_procedure.
 
 LIVE TELEMETRY:
@@ -257,18 +387,12 @@ Return valid JSON matching exactly these keys:
   "impact_prevented": "Concise operational risk prevented"
 }}"""
 
-        response = client.models.generate_content(
-            model=model_name,
-            contents=prompt,
-            config={"response_mime_type": "application/json", "temperature": 0.15},
-        )
-        raw = response.text.strip()
-        parsed = json.loads(raw)
+        parsed, active_model = _call_gemini_structured(api_key, model_name, prompt, temperature=0.15)
         steps = _enforce_loto_first(parsed.get("step_by_step_repair_procedure", []), machine_line)
         if len(steps) < 2:
             raise ValueError("Incomplete repair steps from LLM")
         parsed["step_by_step_repair_procedure"] = steps
-        parsed["reasoning_engine"] = f"gemini:{model_name}"
+        parsed["reasoning_engine"] = f"gemini:{active_model}"
         parsed["self_learning_applied"] = bool(new_fix_chunks)
 
         # Safety guardrail: ensure newly verified fix note is surfaced even if model paraphrased heavily
@@ -363,15 +487,12 @@ def _deterministic_qa_answer(query: str, retrieved_chunks: List[Dict[str, Any]])
 def answer_rag_question(query: str, retrieved_chunks: List[Dict[str, Any]]) -> Dict[str, Any]:
     """Answer a free-form maintenance question grounded strictly in retrieved RAG chunks."""
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
-    model_name = os.getenv("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+    model_name = os.getenv("GEMINI_MODEL", DEFAULT_GEMINI_MODEL).strip() or DEFAULT_GEMINI_MODEL
 
     if not api_key or not retrieved_chunks:
         return _deterministic_qa_answer(query, retrieved_chunks)
 
     try:
-        from google import genai  # type: ignore
-
-        client = genai.Client(api_key=api_key)
         context_text = "\n\n---\n\n".join(
             f"[Section: {c['section']} | Source: {c['source_file']}]\n{c['content']}"
             for c in retrieved_chunks
@@ -392,13 +513,8 @@ Return valid JSON with exact keys:
   "key_points": ["Bullet point 1", "Bullet point 2", "Bullet point 3"]
 }}"""
 
-        response = client.models.generate_content(
-            model=model_name,
-            contents=prompt,
-            config={"response_mime_type": "application/json", "temperature": 0.1},
-        )
-        parsed = json.loads(response.text.strip())
-        parsed["reasoning_engine"] = f"gemini:{model_name}"
+        parsed, active_model = _call_gemini_structured(api_key, model_name, prompt, temperature=0.1)
+        parsed["reasoning_engine"] = f"gemini:{active_model}"
         return parsed
     except Exception as exc:
         logger.warning("Gemini QA fallback triggered (%s); using grounded extractive QA.", exc)

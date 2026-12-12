@@ -19,6 +19,7 @@ backend/storage/snapshots/*
 backend/storage/simulator_samples/*
 backend/storage/retrain_queue/*
 backend/storage/rag_index/*
+backend/storage/kaggle_pcb_yolo/*
 !backend/storage/**/.gitkeep
 
 # Node / Vite frontend build artifacts

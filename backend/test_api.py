@@ -218,7 +218,84 @@ def test_full_three_stage_pipeline(monkeypatch):
         assert d_reset["latest_inspection"]["machine_line"] == "Press Line-02"
         assert d_reset["latest_inspection"]["defect_type"] == "Hairline Scratch"
         assert d_reset["latest_inspection"]["snapshot_url"] == "/storage/snapshots/snap_seed_wo118.jpg"
-        assert reset_json["rag"]["total_chunks"] == 10
+        assert reset_json["rag"]["total_chunks"] >= 10
         assert reset_json["rag"]["new_verified_fixes_count"] == 0
         assert client.get("/api/retrain/queue").json()["count"] == 0
         assert len(client.get("/api/work-orders").json()["items"]) == 3
+
+
+def test_real_kaggle_pcb_aoi_and_rag(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+    with TestClient(app) as client:
+        r_samples = client.get("/api/pcb-samples")
+        assert r_samples.status_code == 200
+        samples_json = r_samples.json()
+        assert samples_json["source"] == "kaggle:akhatova/pcb-defects"
+        assert samples_json["count"] >= 20
+
+        # 1. Inspect curated real Kaggle PCB (`Short` on SMT Line-04 / CTRL-BRD-V3 / PCB-712)
+        r_short = client.post(
+            "/api/inspect/simulate",
+            json={
+                "machine_line": "SMT Line-04",
+                "sample_id": "short_board04",
+                "defect_type": "Short",
+                "use_real_pcb": True,
+                "sensitivity": "medium",
+            },
+        )
+        assert r_short.status_code == 200
+        d_short = r_short.json()
+        assert d_short["inspection"]["defect_type"] == "Short"
+        assert d_short["inspection"]["machine_line"] == "SMT Line-04"
+        assert d_short["inspection"]["sku"] == "CTRL-BRD-V3"
+        assert d_short["inspection"]["batch_id"] == "PCB-712"
+        assert d_short["inspection"]["ocr"]["dataset_source"] == "kaggle:akhatova/pcb-defects"
+        assert "opencv-pcb-aoi" in d_short["inspection"]["ocr"]["vision_engine"]
+        assert len(d_short["inspection"]["bboxes"]) == 3
+        assert "Section 3.1" in d_short["work_order"]["sop_citation"]
+        assert "ESD" in d_short["work_order"]["action_steps"][0]
+        assert "LOTO" in d_short["work_order"]["action_steps"][0] or "Lockout" in d_short["work_order"]["action_steps"][0]
+        assert d_short["dashboard"]["predictive"]["smt_line4_drift"]["defect_count"] >= 1
+
+        # 2. Upload real Kaggle Missing Hole board directly onto SMT Line-04 without hint_defect
+        real_missing_path = BACKEND_DIR / "storage" / "real_pcb_samples" / "samples" / "real_pcb_missing_hole_board07.jpg"
+        r_up = client.post(
+            "/api/inspect/upload",
+            files={"image": (real_missing_path.name, real_missing_path.read_bytes(), "image/jpeg")},
+            data={"machine_line": "SMT Line-04", "sku": "CTRL-BRD-V3", "batch_id": "PCB-712", "sensitivity": "medium"},
+        )
+        assert r_up.status_code == 200
+        d_up = r_up.json()
+        assert d_up["inspection"]["defect_type"] == "Missing Hole"
+        assert d_up["inspection"]["machine_line"] == "SMT Line-04"
+        assert d_up["inspection"]["ocr"]["dataset_source"] == "kaggle:akhatova/pcb-defects"
+        assert "Section 3.3" in d_up["work_order"]["sop_citation"]
+        assert len(d_up["inspection"]["bboxes"]) == 5
+
+        # 3. Inspect clean golden PCB board (including rotated 180 deg) -> 0 defects
+        clean_path = BACKEND_DIR / "storage" / "real_pcb_samples" / "templates" / "board_01.jpg"
+        r_clean = client.post(
+            "/api/inspect/upload",
+            files={"image": (clean_path.name, clean_path.read_bytes(), "image/jpeg")},
+            data={"machine_line": "SMT Line-04", "sku": "CTRL-BRD-V3", "batch_id": "PCB-712", "sensitivity": "high"},
+        )
+        assert r_clean.status_code == 200
+        assert r_clean.json()["inspection"]["defect_type"] == "CLEAN"
+
+        clean_rot = cv2.rotate(cv2.imread(str(clean_path)), cv2.ROTATE_180)
+        ok_rot, rot_buf = cv2.imencode(".jpg", clean_rot)
+        assert ok_rot
+        r_rot = client.post(
+            "/api/inspect/upload",
+            files={"image": ("clean_rot180.jpg", rot_buf.tobytes(), "image/jpeg")},
+            data={"machine_line": "SMT Line-04", "sku": "CTRL-BRD-V3", "batch_id": "PCB-712", "sensitivity": "medium"},
+        )
+        assert r_rot.status_code == 200
+        assert r_rot.json()["inspection"]["defect_type"] == "CLEAN"
+
+        # Restore baseline state after PCB integration checks & confirm Press Line-02 baseline
+        r_reset = client.post("/api/demo/reset")
+        assert r_reset.status_code == 200
+        assert r_reset.json()["dashboard"]["kpis"]["inspected_shift_6"] == 1420
+        assert r_reset.json()["dashboard"]["active_work_order"]["work_order_code"] == "#WO-118"

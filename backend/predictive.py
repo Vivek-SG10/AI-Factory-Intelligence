@@ -15,12 +15,15 @@ LINE_SHIFT_VOLUME = {
     "Line-01": 1000,
     "Press Line-02": 1000,
     "Line-03": 1000,
+    "SMT Line-04": 1000,
 }
 ANOMALY_THRESHOLD = 5.5  # defects per 1,000 units
 
 
 def _normalize_line(line_name: str) -> str:
     low = (line_name or "").lower()
+    if "04" in low or "smt" in low or "4" in low:
+        return "SMT Line-04"
     if "02" in low or "2" in low:
         return "Press Line-02"
     if "03" in low or "3" in low:
@@ -106,11 +109,14 @@ def compute_predictive_analytics(db: Session) -> Dict[str, Any]:
                 return round(min(4.5, max(1.0, count_def * 0.60)), 2)
             if line_key == "Line-03":
                 return round(min(5.0, max(1.4, count_def * 0.65)), 2)
+            if line_key == "SMT Line-04":
+                return round(min(9.5, max(0.0, count_def * 0.95)), 2)
             return round((count_def / float(total_units)) * 100.0, 2)
 
         l1_r = rate_for("Line-01")
         l2_r = rate_for("Press Line-02")
         l3_r = rate_for("Line-03")
+        l4_r = rate_for("SMT Line-04")
         line2_rates.append(l2_r)
 
         shift_series.append(
@@ -120,6 +126,7 @@ def compute_predictive_analytics(db: Session) -> Dict[str, Any]:
                 "line_01": l1_r,
                 "line_02": l2_r,
                 "line_03": l3_r,
+                "line_04": l4_r,
                 "projected_line_02": l2_r if s == max_shift else None,
                 "threshold": ANOMALY_THRESHOLD,
             }
@@ -241,6 +248,19 @@ def compute_predictive_analytics(db: Session) -> Dict[str, Any]:
         "avg_confidence": 0.93,
     }
 
+    smt4_defects = defects_df[defects_df["machine_line"] == "SMT Line-04"]
+    smt4_count = int(len(smt4_defects))
+    smt4_rate = round(min(9.5, smt4_count * 0.95), 2)
+    if smt4_count >= 5:
+        smt4_status = "ELEVATED"
+        smt4_msg = "SMT Line-04 defect drift approaching AOI threshold — inspect stencil/etch bath"
+    elif smt4_count >= 1:
+        smt4_status = "DRIFT WATCH"
+        smt4_msg = f"Active SMT PCB defect tracking ({smt4_count} flagged on CTRL-BRD-V3 / PCB-712)"
+    else:
+        smt4_status = "NOMINAL"
+        smt4_msg = "SMT Line-04 AOI nominal (0 active PCB defects in Shift 6)"
+
     return {
         "anomaly_threshold": ANOMALY_THRESHOLD,
         "shift_series": shift_series,
@@ -253,4 +273,13 @@ def compute_predictive_analytics(db: Session) -> Dict[str, Any]:
         "slope_per_shift": round(slope, 2),
         "forecast_message": forecast_msg,
         "impact_summary": "Stops batch scrap escalation & unplanned bearing seizure",
+        "smt_line4_drift": {
+            "machine_line": "SMT Line-04",
+            "sku": "CTRL-BRD-V3",
+            "batch_id": "PCB-712",
+            "defect_count": smt4_count,
+            "rate_per_1k": smt4_rate,
+            "status": smt4_status,
+            "forecast_message": smt4_msg,
+        },
     }

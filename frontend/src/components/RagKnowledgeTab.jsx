@@ -13,8 +13,9 @@ import { api } from '../api';
 
 const SAMPLE_JUDGE_QUESTIONS = [
   'What is the shim clearance for Press Line-02?',
+  'How do I troubleshoot a Short / Solder Bridge on SMT Line-04?',
+  'What causes Missing Hole or Open Circuit on CTRL-BRD-V3?',
   'What is the LOTO protocol before opening CNC Cell-4?',
-  'How do I fix solder bridges on PCB Line-01?',
 ];
 
 export default function RagKnowledgeTab({ ragData }) {
@@ -118,6 +119,7 @@ export default function RagKnowledgeTab({ ragData }) {
             className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold bg-white"
           >
             <option value="Press Line-02">Context: Press Line-02</option>
+            <option value="SMT Line-04">Context: SMT Line-04 (PCB)</option>
             <option value="Line-01">Context: Line-01</option>
             <option value="Line-03">Context: Line-03</option>
           </select>
