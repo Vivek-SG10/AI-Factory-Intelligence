@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
+import { Flag } from 'lucide-react';
 import { resolveStorageUrl } from '../api';
 
-export default function InspectionLogsTab({ inspections }) {
+export default function InspectionLogsTab({ inspections, onFlagFalsePositive }) {
   const [lineFilter, setLineFilter] = useState('ALL');
   const [selectedSnap, setSelectedSnap] = useState(null);
 
@@ -46,7 +47,7 @@ export default function InspectionLogsTab({ inspections }) {
               <th className="py-2.5 px-3 font-semibold">Defect Class</th>
               <th className="py-2.5 px-3 font-semibold">Conf</th>
               <th className="py-2.5 px-3 font-semibold">Status</th>
-              <th className="py-2.5 px-3 font-semibold">Snapshot</th>
+              <th className="py-2.5 px-3 font-semibold">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200">
@@ -83,15 +84,32 @@ export default function InspectionLogsTab({ inspections }) {
                   </span>
                 </td>
                 <td className="py-2 px-3">
-                  {row.snapshot_url && (
-                    <button
-                      type="button"
-                      onClick={() => setSelectedSnap(resolveStorageUrl(row.snapshot_url))}
-                      className="text-blue-600 hover:underline font-semibold"
-                    >
-                      View Frame
-                    </button>
-                  )}
+                  <div className="flex items-center gap-2.5">
+                    {row.snapshot_url && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedSnap(resolveStorageUrl(row.snapshot_url))}
+                        className="text-blue-600 hover:underline font-semibold"
+                      >
+                        View Frame
+                      </button>
+                    )}
+                    {onFlagFalsePositive && row.status !== 'FALSE_POSITIVE' && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onFlagFalsePositive({
+                            inspection_id: row.id,
+                            notes: `Flagged from Inspection Logs (#${row.id})`,
+                          })
+                        }
+                        className="px-2 py-0.5 rounded bg-slate-100 hover:bg-amber-100 border border-slate-300 text-slate-700 text-[10px] font-semibold flex items-center gap-1"
+                      >
+                        <Flag className="w-2.5 h-2.5" />
+                        Flag FP
+                      </button>
+                    )}
+                  </div>
                 </td>
               </tr>
             ))}

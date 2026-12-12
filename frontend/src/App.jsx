@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Loader2 } from 'lucide-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { AlertTriangle, CheckCircle2, Loader2, X } from 'lucide-react';
 import { api } from './api';
 import Header from './components/Header';
 import KpiRow from './components/KpiRow';
@@ -23,12 +23,15 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [isInspecting, setIsInspecting] = useState(false);
   const [isSubmittingFeedback, setIsSubmittingFeedback] = useState(false);
+  const [isResettingDemo, setIsResettingDemo] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [toast, setToast] = useState(null);
+  const toastTimerRef = useRef(null);
 
   const showToast = useCallback((message, type = 'success') => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
     setToast({ message, type });
-    setTimeout(() => setToast(null), 5000);
+    toastTimerRef.current = setTimeout(() => setToast(null), 5000);
   }, []);
 
   const refreshAll = useCallback(async () => {
@@ -57,6 +60,9 @@ export default function App() {
 
   useEffect(() => {
     refreshAll();
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
   }, [refreshAll]);
 
   const handleSimulate = useCallback(
@@ -73,7 +79,7 @@ export default function App() {
         showToast(
           def === 'CLEAN'
             ? `Clean Pass verified on ${res.inspection.serial_number}`
-            : `Detected ${def} on ${res.inspection.machine_line} -> AI Technician generated ${res.work_order?.work_order_code}`,
+            : `Detected ${def} on ${res.inspection.machine_line} — ${res.work_order?.work_order_code} created`,
           def === 'CLEAN' ? 'success' : 'warning'
         );
       } catch (err) {
@@ -99,7 +105,7 @@ export default function App() {
         showToast(
           def === 'CLEAN'
             ? `Uploaded frame passed clean (${res.inspection.serial_number})`
-            : `Uploaded frame flagged ${def} -> Work Order ${res.work_order?.work_order_code} created`,
+            : `Uploaded frame flagged ${def} — Work Order ${res.work_order?.work_order_code} created`,
           def === 'CLEAN' ? 'success' : 'warning'
         );
       } catch (err) {
@@ -122,7 +128,8 @@ export default function App() {
           api.getInspections({ limit: 80 }).then((r) => setInspections(r.items || [])),
           api.getRagDocuments().then((r) => setRagData(r)),
         ]);
-        showToast(res.message, 'success');
+        const sec = res.upserted_document?.section || 'Verified Fix';
+        showToast(`RAG Knowledge Base updated — ${sec} indexed`, 'success');
       } catch (err) {
         showToast(`Verify failed: ${err.message}`, 'error');
       } finally {
@@ -143,7 +150,10 @@ export default function App() {
           api.getInspections({ limit: 80 }).then((r) => setInspections(r.items || [])),
           api.getRetrainQueue().then((r) => setRetrainQueue(r)),
         ]);
-        showToast(res.message, 'info');
+        showToast(
+          `Frame exported to YOLO Retrain Queue (${res.queued_sample?.label_file || 'labeled'})`,
+          'info'
+        );
       } catch (err) {
         showToast(`Flag failed: ${err.message}`, 'error');
       } finally {
@@ -168,24 +178,48 @@ export default function App() {
     [showToast]
   );
 
+  const handleResetDemo = useCallback(async () => {
+    setIsResettingDemo(true);
+    try {
+      const res = await api.resetDemo();
+      setDashboard(res.dashboard);
+      setRagData(res.rag);
+      await Promise.all([
+        api.getWorkOrders('ALL').then((r) => setWorkOrders(r.items || [])),
+        api.getInspections({ limit: 80 }).then((r) => setInspections(r.items || [])),
+        api.getRetrainQueue().then((r) => setRetrainQueue(r)),
+      ]);
+      setActiveTab('console');
+      setInputMode('simulator');
+      showToast('Demo reset — Pristine Shift 6 baseline restored (1,420 Units, #WO-118)', 'success');
+    } catch (err) {
+      showToast(`Reset failed: ${err.message}`, 'error');
+    } finally {
+      setIsResettingDemo(false);
+    }
+  }, [showToast]);
+
   const openOrdersCount = workOrders.filter((w) => w.status === 'OPEN' || w.status === 'IN_PROGRESS').length;
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-100">
+    <div className="min-h-screen flex flex-col bg-slate-100 overflow-x-hidden">
       <Header
         activeTab={activeTab}
         setActiveTab={setActiveTab}
         inputMode={inputMode}
         setInputMode={setInputMode}
         kpis={dashboard?.kpis}
+        systemStatus={dashboard?.system}
         openOrdersCount={openOrdersCount}
+        onResetDemo={handleResetDemo}
+        isResettingDemo={isResettingDemo}
       />
 
-      {/* Toast Notification */}
+      {/* Non-Blocking Animated Toast Notification */}
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 max-w-md animate-fade-in">
+        <div className="fixed bottom-4 right-4 z-50 max-w-md animate-toast-in">
           <div
-            className={`rounded-xl shadow-lg px-4 py-3 text-xs sm:text-sm font-semibold text-white flex items-center gap-2.5 border ${
+            className={`rounded-xl shadow-xl px-4 py-3 text-xs sm:text-sm font-semibold text-white flex items-center gap-2.5 border ${
               toast.type === 'error'
                 ? 'bg-red-600 border-red-400'
                 : toast.type === 'warning'
@@ -196,12 +230,20 @@ export default function App() {
             }`}
           >
             <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <span>{toast.message}</span>
+            <span className="flex-1">{toast.message}</span>
+            <button
+              type="button"
+              onClick={() => setToast(null)}
+              aria-label="Dismiss notification"
+              className="p-0.5 rounded hover:bg-white/20 transition shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
       )}
 
-      <main className="flex-1 max-w-[1600px] w-full mx-auto px-4 sm:px-6 py-5 space-y-5">
+      <main className="flex-1 max-w-[1600px] w-full mx-auto px-4 sm:px-6 py-4 space-y-4">
         {errorMsg && (
           <div className="bg-red-50 border border-red-300 text-red-800 rounded-xl p-4 flex items-center justify-between gap-3 text-xs sm:text-sm">
             <div className="flex items-center gap-2">
@@ -228,9 +270,9 @@ export default function App() {
             <KpiRow kpis={dashboard?.kpis} />
 
             {activeTab === 'console' && (
-              <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-stretch">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
                 {/* Left Column (50%) */}
-                <div className="xl:col-span-6 flex flex-col gap-5">
+                <div className="lg:col-span-6 flex flex-col gap-4 min-w-0">
                   <InspectionStream
                     inputMode={inputMode}
                     latestInspection={dashboard?.latest_inspection}
@@ -242,12 +284,14 @@ export default function App() {
                 </div>
 
                 {/* Right Column (50%) */}
-                <div className="xl:col-span-6 flex flex-col">
+                <div className="lg:col-span-6 flex flex-col min-w-0">
                   <AiTechnicianPanel
                     workOrder={dashboard?.active_work_order}
                     latestInspection={dashboard?.latest_inspection}
+                    systemStatus={dashboard?.system}
                     onVerifyRepair={handleVerifyRepair}
                     onFlagFalsePositive={handleFlagFalsePositive}
+                    isInspecting={isInspecting}
                     isSubmittingFeedback={isSubmittingFeedback}
                   />
                 </div>
@@ -262,7 +306,12 @@ export default function App() {
               />
             )}
 
-            {activeTab === 'logs' && <InspectionLogsTab inspections={inspections} />}
+            {activeTab === 'logs' && (
+              <InspectionLogsTab
+                inspections={inspections}
+                onFlagFalsePositive={handleFlagFalsePositive}
+              />
+            )}
 
             {activeTab === 'rag' && <RagKnowledgeTab ragData={ragData} />}
 

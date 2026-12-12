@@ -1,9 +1,9 @@
-"""Stage 1: Edge Computer Vision Defect Detector (YOLOv8 + OpenCV Industrial Anomaly Fallback)."""
+"""Stage 1: Edge Computer Vision Defect Detector (YOLOv8 + Adaptive OpenCV Analyzer)."""
 from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 import cv2
 import numpy as np
@@ -11,13 +11,68 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 DEFECT_CLASS_MAP = {
-    "Hairline Scratch": {"class_id": 0, "color_bgr": (68, 68, 239), "severity": "HIGH"},      # #EF4444
-    "Micro-Crack": {"class_id": 1, "color_bgr": (6, 119, 217), "severity": "CRITICAL"},       # #D97706
-    "Surface Burr": {"class_id": 2, "color_bgr": (237, 58, 124), "severity": "MEDIUM"},       # #7C3AED
+    "Hairline Scratch": {"class_id": 0, "color_bgr": (68, 68, 239), "severity": "HIGH"},      # #EF4444 Red
+    "Micro-Crack": {"class_id": 1, "color_bgr": (22, 115, 249), "severity": "CRITICAL"},     # #F97316 Orange
+    "Surface Burr": {"class_id": 2, "color_bgr": (237, 58, 124), "severity": "MEDIUM"},      # #7C3AED Purple
+}
+
+# Tuned sensitivity presets for real indoor webcam venue lighting vs clean studio rigs
+SENSITIVITY_PRESETS: Dict[str, Dict[str, Any]] = {
+    "low": {
+        "yolo_conf": 0.50,
+        "bh_thresh": 36,
+        "adaptive_c": 13,
+        "canny_low": 75,
+        "canny_high": 180,
+        "min_dim": 24,
+        "min_area": 55,
+        "min_peak": 32,
+        "max_detections": 3,
+    },
+    "medium": {
+        "yolo_conf": 0.35,
+        "bh_thresh": 26,
+        "adaptive_c": 9,
+        "canny_low": 55,
+        "canny_high": 145,
+        "min_dim": 18,
+        "min_area": 35,
+        "min_peak": 24,
+        "max_detections": 4,
+    },
+    "high": {
+        "yolo_conf": 0.22,
+        "bh_thresh": 17,
+        "adaptive_c": 6,
+        "canny_low": 38,
+        "canny_high": 110,
+        "min_dim": 14,
+        "min_area": 24,
+        "min_peak": 15,
+        "max_detections": 5,
+    },
 }
 
 _YOLO_MODEL = None
 _YOLO_TRIED = False
+
+
+def normalize_sensitivity(sensitivity: Union[str, float, int, None]) -> Tuple[str, Dict[str, Any]]:
+    """Map Low/Medium/High string or numeric slider value (0..1) into detector thresholds."""
+    if isinstance(sensitivity, (int, float)):
+        val = float(sensitivity)
+        if val <= 0.33:
+            return "low", SENSITIVITY_PRESETS["low"]
+        if val >= 0.67:
+            return "high", SENSITIVITY_PRESETS["high"]
+        return "medium", SENSITIVITY_PRESETS["medium"]
+
+    key = str(sensitivity or "medium").strip().lower()
+    if key in ("low", "1", "strict"):
+        return "low", SENSITIVITY_PRESETS["low"]
+    if key in ("high", "3", "sensitive"):
+        return "high", SENSITIVITY_PRESETS["high"]
+    return "medium", SENSITIVITY_PRESETS["medium"]
 
 
 def _get_yolo_model():
@@ -30,14 +85,13 @@ def _get_yolo_model():
         weights_dir = Path(__file__).resolve().parent / "models"
         custom_pt = weights_dir / "defect_yolov8.pt"
         if not custom_pt.exists():
-            # Avoid blocking startup with multi-MB download if custom defect weights aren't placed yet
             return None
         from ultralytics import YOLO  # type: ignore
 
         _YOLO_MODEL = YOLO(str(custom_pt))
         logger.info("Loaded custom YOLOv8 defect weights from %s", custom_pt)
     except Exception as exc:
-        logger.info("YOLOv8 unavailable (%s); using OpenCV surface anomaly detector.", exc)
+        logger.info("YOLOv8 unavailable (%s); using adaptive OpenCV surface analyzer.", exc)
         _YOLO_MODEL = None
     return _YOLO_MODEL
 
@@ -58,30 +112,48 @@ def _iou(box_a: Tuple[int, int, int, int], box_b: Tuple[int, int, int, int]) -> 
 def _detect_with_opencv(
     img: np.ndarray,
     exclude_rois: Optional[List[Tuple[int, int, int, int]]] = None,
+    sensitivity: Union[str, float, int, None] = "medium",
 ) -> List[Dict[str, Any]]:
     """
-    Industrial surface anomaly detector tuned for scratches, micro-cracks, and edge burrs
-    under controlled ring lighting. Runs fast on CPU without external weights.
+    Adaptive OpenCV surface-defect analyzer combining CLAHE lighting normalization,
+    adaptive thresholding, black-hat morphology, and Canny edge detection with
+    elongated aspect-ratio filtering (Hairline Scratch) and jaggedness scoring (Micro-Crack).
     """
+    sens_name, cfg = normalize_sensitivity(sensitivity)
     h, w = img.shape[:2]
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
 
-    # Illumination normalization (simulates diffused LED ring correction)
+    # Local contrast normalization reduces uneven indoor/webcam venue lighting
     clahe = cv2.createCLAHE(clipLimit=2.2, tileGridSize=(8, 8))
     norm = clahe.apply(gray)
     blurred = cv2.GaussianBlur(norm, (5, 5), 0)
 
-    # Black-hat morphology emphasizes dark hairline scratches & cracks on bright metal/PCB
+    # 1. Black-hat morphology isolates thin dark scratches/cracks on bright surfaces
     kernel_bh = cv2.getStructuringElement(cv2.MORPH_RECT, (11, 11))
     blackhat = cv2.morphologyEx(blurred, cv2.MORPH_BLACKHAT, kernel_bh)
-    _, bh_thresh = cv2.threshold(blackhat, 26, 255, cv2.THRESH_BINARY)
+    _, bh_thresh = cv2.threshold(blackhat, cfg["bh_thresh"], 255, cv2.THRESH_BINARY)
 
-    # Canny edges catch sharp discontinuities
-    edges = cv2.Canny(blurred, 55, 145)
-    combined = cv2.bitwise_or(bh_thresh, edges)
+    # 2. Adaptive thresholding captures subtle dark anomalies under variable room shadows
+    adaptive = cv2.adaptiveThreshold(
+        blurred,
+        255,
+        cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+        cv2.THRESH_BINARY_INV,
+        21,
+        cfg["adaptive_c"],
+    )
+    # Remove large smooth shadow blobs from adaptive mask; keep thin linear/fracture strokes
+    adapt_thin = cv2.morphologyEx(adaptive, cv2.MORPH_TOPHAT, cv2.getStructuringElement(cv2.MORPH_RECT, (9, 9)))
+
+    # 3. Canny edge map detects sharp micro-fracture edges
+    edges = cv2.Canny(blurred, cfg["canny_low"], cfg["canny_high"])
+
+    # Combine blackhat + edges + edge-gated thin adaptive anomalies
+    adapt_edges = cv2.bitwise_and(adapt_thin, cv2.dilate(edges, np.ones((3, 3), np.uint8), iterations=1))
+    combined = cv2.bitwise_or(bh_thresh, cv2.bitwise_or(edges, adapt_edges))
     dilated = cv2.dilate(combined, np.ones((3, 3), np.uint8), iterations=1)
 
-    # Suppress outer image margins and known label plate / mounting bore noise
+    # Suppress outer viewport edge noise and known OCR label plate region
     mask = np.zeros_like(dilated)
     mx, my = int(w * 0.14), int(h * 0.16)
     mask[my : h - my, mx : w - mx] = 255
@@ -92,42 +164,48 @@ def _detect_with_opencv(
             mask[max(0, ry1 - pad) : min(h, ry2 + pad), max(0, rx1 - pad) : min(w, rx2 + pad)] = 0
 
     masked = cv2.bitwise_and(dilated, mask)
-    contours, _ = cv2.findContours(masked, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    contours, _ = cv2.findContours(masked, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
 
     candidates: List[Dict[str, Any]] = []
     for cnt in contours:
         x, y, bw, bh = cv2.boundingRect(cnt)
         area = cv2.contourArea(cnt)
         perim = cv2.arcLength(cnt, True)
-        if bw < 18 and bh < 18:
+
+        if bw < cfg["min_dim"] and bh < cfg["min_dim"]:
             continue
-        if bw > w * 0.65 or bh > h * 0.65:
-            continue  # Ignore global part outline
-        if area < 35 and max(bw, bh) < 35:
+        if bw > w * 0.48 or bh > h * 0.48:
+            continue  # Ignore global part/frame outline or full-length background edges
+        if min(bw, bh) <= 9 and max(bw, bh) >= 75:
+            continue  # Ignore long strictly axis-aligned IC/CAD package edges
+        if area < cfg["min_area"] and max(bw, bh) < 35:
             continue
 
-        # Exclude near-circular mounting bores or central ring hole
         aspect = max(bw, bh) / max(1.0, float(min(bw, bh)))
         hull = cv2.convexHull(cnt)
         hull_area = max(1.0, cv2.contourArea(hull))
         solidity = area / hull_area
         rect_fill = area / max(1.0, float(bw * bh))
 
-        # Circular features like mounting bores have aspect ~1 and high solidity (>0.78)
-        if aspect < 1.35 and solidity > 0.76 and bw > 36 and bh > 36:
+        # Ignore circular mounting holes, PCB pads, and central flange rings
+        if aspect < 1.25 and solidity > 0.68 and bw >= 18 and bh >= 18:
+            continue
+        if rect_fill > 0.85 and bw > 70 and bh > 70:
             continue
 
-        # Measure interior gradient sharpness vs surroundings
         roi_bh = blackhat[y : y + bh, x : x + bw]
         peak_intensity = float(np.max(roi_bh)) if roi_bh.size else 0.0
-        if peak_intensity < 24 and rect_fill > 0.68:
+        if peak_intensity < cfg["min_peak"] and rect_fill > 0.68:
             continue
 
-        # Classify anomaly morphology
-        if aspect >= 2.2 or (max(bw, bh) >= 55 and rect_fill < 0.35):
+        # Elongated contour aspect-ratio -> Hairline Scratch
+        # Jagged / low-solidity / high perimeter complexity -> Micro-Crack
+        # Compact irregular protrusion -> Surface Burr
+        jaggedness = perim / max(1.0, area)
+        if aspect >= 1.65:
             defect_type = "Hairline Scratch"
             conf = min(0.96, 0.84 + min(0.11, (max(bw, bh) / 300.0) * 0.12))
-        elif solidity < 0.58 or (perim / max(1.0, area) > 0.42 and max(bw, bh) >= 28):
+        elif solidity < 0.56 or (jaggedness > 0.36 and max(bw, bh) >= 28):
             defect_type = "Micro-Crack"
             conf = min(0.94, 0.82 + min(0.10, (peak_intensity / 180.0) * 0.12))
         else:
@@ -145,18 +223,20 @@ def _detect_with_opencv(
                 "confidence": round(float(conf), 2),
                 "bbox": [bx1, by1, bx2, by2],
                 "severity": DEFECT_CLASS_MAP[defect_type]["severity"],
-                "engine": "opencv-morphology",
+                "engine": f"opencv-adaptive-{sens_name}",
             }
         )
 
-    # Sort by confidence and suppress overlapping boxes
-    candidates.sort(key=lambda d: (d["confidence"], (d["bbox"][2] - d["bbox"][0]) * (d["bbox"][3] - d["bbox"][1])), reverse=True)
+    candidates.sort(
+        key=lambda d: (d["confidence"], (d["bbox"][2] - d["bbox"][0]) * (d["bbox"][3] - d["bbox"][1])),
+        reverse=True,
+    )
     filtered: List[Dict[str, Any]] = []
     for cand in candidates:
         if any(_iou(tuple(cand["bbox"]), tuple(kept["bbox"])) > 0.25 for kept in filtered):
             continue
         filtered.append(cand)
-        if len(filtered) >= 4:
+        if len(filtered) >= cfg["max_detections"]:
             break
     return filtered
 
@@ -165,19 +245,21 @@ def detect_defects(
     img: np.ndarray,
     exclude_rois: Optional[List[Tuple[int, int, int, int]]] = None,
     hint_defect: Optional[str] = None,
+    sensitivity: Union[str, float, int, None] = "medium",
 ) -> Dict[str, Any]:
     """
-    Run YOLOv8 defect detection if custom weights exist, otherwise run the deterministic
-    OpenCV morphological anomaly detector. Returns detections, annotated image, and YOLO labels.
+    Combine YOLOv8 inference (when weights exist) with the adaptive OpenCV surface-defect analyzer.
+    Draws high-contrast red/orange bounding boxes and confidence labels directly onto the snapshot.
     """
+    sens_name, cfg = normalize_sensitivity(sensitivity)
     h, w = img.shape[:2]
     detections: List[Dict[str, Any]] = []
-    engine_used = "opencv-surface-inspector"
+    engine_used = f"opencv-adaptive-{sens_name}"
 
     yolo = _get_yolo_model()
     if yolo is not None:
         try:
-            results = yolo.predict(img, conf=0.35, verbose=False)
+            results = yolo.predict(img, conf=cfg["yolo_conf"], verbose=False)
             for res in results:
                 for box in res.boxes:
                     xyxy = [int(v) for v in box.xyxy[0].tolist()]
@@ -195,18 +277,16 @@ def detect_defects(
                         }
                     )
             if detections:
-                engine_used = "yolov8"
+                engine_used = f"yolov8-{sens_name}"
         except Exception as exc:
             logger.warning("YOLOv8 inference fallback triggered: %s", exc)
 
     if not detections:
-        detections = _detect_with_opencv(img, exclude_rois=exclude_rois)
+        detections = _detect_with_opencv(img, exclude_rois=exclude_rois, sensitivity=sens_name)
 
-    # If the simulator explicitly requested a clean frame, suppress accidental micro-noise
     if hint_defect == "CLEAN":
         detections = []
     elif hint_defect in DEFECT_CLASS_MAP and not detections:
-        # Fallback bounding box if uploaded/simulated hint expects specific defect
         bx1, by1, bx2, by2 = int(w * 0.27), int(h * 0.30), int(w * 0.45), int(h * 0.44)
         detections.append(
             {
@@ -228,23 +308,25 @@ def detect_defects(
         meta = DEFECT_CLASS_MAP.get(cls_name, DEFECT_CLASS_MAP["Hairline Scratch"])
         color = meta["color_bgr"]
 
+        # High-contrast bounding box + dark outline for readability under bright venue glare
+        cv2.rectangle(annotated, (bx1, by1), (bx2, by2), (15, 23, 42), 5)
         cv2.rectangle(annotated, (bx1, by1), (bx2, by2), color, 3)
-        label = f"{cls_name} (Conf {conf:.2f})"
-        (tw, th), baseline = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.56, 2)
-        tag_top = max(4, by1 - th - 12)
-        cv2.rectangle(annotated, (bx1, tag_top), (min(w - 4, bx1 + tw + 14), tag_top + th + 10), color, -1)
+
+        label = f"{cls_name} {conf:.2f}"
+        (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.58, 2)
+        tag_top = max(4, by1 - th - 14)
+        cv2.rectangle(annotated, (bx1, tag_top), (min(w - 4, bx1 + tw + 16), tag_top + th + 12), color, -1)
         cv2.putText(
             annotated,
             label,
-            (bx1 + 6, tag_top + th + 4),
+            (bx1 + 8, tag_top + th + 5),
             cv2.FONT_HERSHEY_SIMPLEX,
-            0.56,
+            0.58,
             (255, 255, 255),
             2,
             cv2.LINE_AA,
         )
 
-        # YOLO normalized format: class_id x_center y_center width height
         xc = ((bx1 + bx2) / 2.0) / float(w)
         yc = ((by1 + by2) / 2.0) / float(h)
         bw_n = (bx2 - bx1) / float(w)
@@ -257,6 +339,7 @@ def detect_defects(
 
     return {
         "engine": engine_used,
+        "sensitivity": sens_name,
         "defect_detected": len(detections) > 0,
         "primary_defect": primary_defect,
         "primary_confidence": primary_conf,

@@ -40,18 +40,18 @@ export default function KpiRow({ kpis }) {
   ];
 
   return (
-    <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+    <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
       {cards.map((c) => (
         <div
           key={c.label}
-          className="bg-white rounded-xl border border-slate-200 px-4 py-3.5 shadow-sm flex items-center gap-3.5"
+          className="bg-white rounded-xl border border-slate-200 px-4 py-3 shadow-sm hover:shadow transition-shadow flex items-center gap-3.5 min-w-0"
         >
-          <div className={`w-1.5 h-11 rounded-full ${c.bar} shrink-0`} />
+          <div className={`w-1.5 h-10 rounded-full ${c.bar} shrink-0`} />
           <div className="min-w-0">
             <p className="text-[11px] font-semibold tracking-wider text-slate-500 uppercase truncate">
               {c.label}
             </p>
-            <p className={`text-xl font-bold tracking-tight mt-0.5 ${c.text} truncate`}>
+            <p className={`text-lg sm:text-xl font-bold tracking-tight mt-0.5 ${c.text} truncate`}>
               {c.value}
             </p>
           </div>

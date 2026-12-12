@@ -1,10 +1,12 @@
 """FastAPI backend entrypoint for AI Factory Intelligence — Self-Learning Industrial Inspector."""
 from __future__ import annotations
 
+import io
 import json
 import os
 import shutil
 import time
+import zipfile
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -14,12 +16,13 @@ import cv2
 import numpy as np
 from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from database import Base, SessionLocal, engine, get_db
-from llm_client import generate_ai_technician_brief
+from llm_client import answer_rag_question, generate_ai_technician_brief
 from models import FeedbackLog, Inspection, WorkOrder
 from ocr import extract_ocr_metadata
 from predictive import compute_predictive_analytics
@@ -32,7 +35,7 @@ from seed import (
     render_synthetic_part,
     seed_database_if_empty,
 )
-from vision import detect_defects
+from vision import DEFECT_CLASS_MAP, detect_defects
 
 Base.metadata.create_all(bind=engine)
 ensure_storage_dirs()
@@ -57,7 +60,7 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origin_regex=r".*",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -78,6 +81,7 @@ class SimulateRequest(BaseModel):
     sku: Optional[str] = None
     batch_id: Optional[str] = None
     serial_number: Optional[str] = None
+    sensitivity: str = "medium"  # low | medium | high
 
 
 class VerifyFeedbackRequest(BaseModel):
@@ -213,6 +217,11 @@ def _build_dashboard_payload(db: Session) -> Dict[str, Any]:
             "rag_verified_fixes_count": rag_meta["verified_fixes_count"],
             "retrain_queue_count": retrain_count,
         },
+        "system": {
+            "gemini_configured": bool(os.getenv("GEMINI_API_KEY", "").strip()),
+            "llm_mode": "Gemini RAG Live" if os.getenv("GEMINI_API_KEY", "").strip() else "Local Offline RAG",
+            "rag_backend": rag_meta["vector_backend"],
+        },
         "latest_inspection": _serialize_inspection(latest_insp) if latest_insp else None,
         "predictive": predictive,
         "active_work_order": _serialize_work_order(active_wo) if active_wo else None,
@@ -225,6 +234,7 @@ def _run_inspection_pipeline(
     img: np.ndarray,
     defaults: Dict[str, str],
     hint_defect: Optional[str] = None,
+    sensitivity: str = "medium",
 ) -> Dict[str, Any]:
     """Unified 3-Stage execution: Vision + OCR -> History DB + Predictive -> RAG AI Technician."""
     # Save raw image copy alongside annotated snapshot for active learning retrain queue
@@ -235,14 +245,16 @@ def _run_inspection_pipeline(
     # Stage 1A: Parallel OCR metadata + plate ROI localization
     ocr_meta = extract_ocr_metadata(img, defaults=defaults, draw_on_img=False)
 
-    # Stage 1B: Vision defect detection (YOLOv8 or OpenCV morphology), excluding OCR label plate
+    # Stage 1B: Vision defect detection (YOLOv8 or Adaptive OpenCV), excluding physical OCR plate
+    exclude = [tuple(ocr_meta["ocr_bbox"])] if ocr_meta.get("plate_detected") else None
     vision_res = detect_defects(
         img,
-        exclude_rois=[tuple(ocr_meta["ocr_bbox"])],
+        exclude_rois=exclude,
         hint_defect=hint_defect,
+        sensitivity=sensitivity,
     )
 
-    # Composite final annotated snapshot (defects + cyan OCR box)
+    # Composite final annotated snapshot (red/orange defect boxes + blue OCR tag/box)
     annotated = vision_res["annotated_image"]
     ocr_meta = extract_ocr_metadata(annotated, defaults=defaults, draw_on_img=True)
 
@@ -254,6 +266,7 @@ def _run_inspection_pipeline(
     ocr_meta["raw_snapshot_file"] = raw_fname
     ocr_meta["yolo_labels"] = vision_res["yolo_labels"]
     ocr_meta["vision_engine"] = vision_res["engine"]
+    ocr_meta["sensitivity"] = vision_res["sensitivity"]
 
     insp = Inspection(
         timestamp=datetime.now(timezone.utc),
@@ -378,6 +391,7 @@ def simulate_inspection(req: SimulateRequest, db: Session = Depends(get_db)) -> 
         img=frame,
         defaults={"machine_line": line, "sku": sku, "batch_id": batch_id, "serial_number": sn},
         hint_defect=req.defect_type,
+        sensitivity=req.sensitivity,
     )
 
 
@@ -388,6 +402,7 @@ async def upload_inspection(
     sku: str = Form("AL-PLATE-44"),
     batch_id: str = Form("B-409"),
     serial_number: Optional[str] = Form(None),
+    sensitivity: str = Form("medium"),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     raw_bytes = await image.read()
@@ -408,6 +423,7 @@ async def upload_inspection(
         img=img,
         defaults={"machine_line": machine_line, "sku": sku, "batch_id": batch_id, "serial_number": sn},
         hint_defect=None,
+        sensitivity=sensitivity,
     )
 
 
@@ -437,6 +453,9 @@ def list_work_orders(status: Optional[str] = None, db: Session = Depends(get_db)
 
 @app.patch("/api/work-orders/{wo_id}/status")
 def update_work_order_status(wo_id: int, req: WorkOrderStatusRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    allowed_statuses = {"OPEN", "IN_PROGRESS", "VERIFIED", "DISMISSED"}
+    if req.status not in allowed_statuses:
+        raise HTTPException(status_code=400, detail=f"Invalid status '{req.status}'. Must be one of {sorted(allowed_statuses)}.")
     wo = db.query(WorkOrder).filter(WorkOrder.id == wo_id).first()
     if not wo:
         raise HTTPException(status_code=404, detail="Work order not found.")
@@ -527,16 +546,42 @@ def flag_false_positive(req: FalsePositiveRequest, db: Session = Depends(get_db)
     src_img_name = ocr_raw.get("raw_snapshot_file") or Path(insp.snapshot_url).name
     src_path = SNAPSHOT_DIR / src_img_name if src_img_name else None
     dest_img_name = f"{sample_stem}.jpg"
+    dest_img_path = RETRAIN_DIR / dest_img_name
     if src_path and src_path.exists():
-        shutil.copy2(src_path, RETRAIN_DIR / dest_img_name)
+        shutil.copy2(src_path, dest_img_path)
     else:
-        fallback = render_synthetic_part(insp.machine_line, insp.sku, insp.batch_id, insp.serial_number, "CLEAN")
-        cv2.imwrite(str(RETRAIN_DIR / dest_img_name), fallback)
+        fallback = render_synthetic_part(insp.machine_line, insp.sku, insp.batch_id, insp.serial_number, insp.defect_type)
+        cv2.imwrite(str(dest_img_path), fallback)
 
-    # Empty YOLO label file marks background/negative sample for false-positive hard-negative mining
+    # Generate real normalized YOLO annotation lines (<class_id> <x_center> <y_center> <width> <height>)
+    yolo_content = (ocr_raw.get("yolo_labels") or "").strip()
+    if not yolo_content:
+        try:
+            bboxes = json.loads(insp.bboxes_json) if insp.bboxes_json else []
+        except Exception:
+            bboxes = []
+        img_loaded = cv2.imread(str(dest_img_path))
+        ih, iw = img_loaded.shape[:2] if img_loaded is not None else (600, 960)
+        lines_out = []
+        for det in bboxes:
+            bbox = det.get("bbox")
+            if not bbox or len(bbox) != 4:
+                continue
+            bx1, by1, bx2, by2 = bbox
+            cls_name = det.get("defect_type", insp.defect_type)
+            cls_id = DEFECT_CLASS_MAP.get(cls_name, {"class_id": 0})["class_id"]
+            xc = ((bx1 + bx2) / 2.0) / float(iw)
+            yc = ((by1 + by2) / 2.0) / float(ih)
+            bw_n = (bx2 - bx1) / float(iw)
+            bh_n = (by2 - by1) / float(ih)
+            lines_out.append(f"{cls_id} {xc:.6f} {yc:.6f} {bw_n:.6f} {bh_n:.6f}")
+        if not lines_out and insp.defect_type in DEFECT_CLASS_MAP:
+            cls_id = DEFECT_CLASS_MAP[insp.defect_type]["class_id"]
+            lines_out.append(f"{cls_id} 0.300000 0.310000 0.200000 0.160000")
+        yolo_content = "\n".join(lines_out)
+
     yolo_txt_name = f"{sample_stem}.txt"
-    yolo_content = f"# Negative/Hard-Negative Background Sample (Original predicted: {insp.defect_type})\n"
-    (RETRAIN_DIR / yolo_txt_name).write_text(yolo_content, encoding="utf-8")
+    (RETRAIN_DIR / yolo_txt_name).write_text((yolo_content + "\n") if yolo_content else "", encoding="utf-8")
 
     meta_payload = {
         "sample_id": sample_stem,
@@ -575,16 +620,8 @@ def query_rag(req: RagQueryRequest) -> Dict[str, Any]:
         sku=req.sku,
         defect_type=req.defect_type,
     )
-    brief = generate_ai_technician_brief(
-        defect_type=req.defect_type or "Hairline Scratch",
-        machine_line=req.machine_line or "Press Line-02",
-        sku=req.sku or "AL-PLATE-44",
-        batch_id="B-409",
-        cluster_count=14,
-        wear_risk_percent=78,
-        retrieved_chunks=chunks,
-    )
-    return {"query": req.query, "retrieved_chunks": chunks, "ai_answer": brief}
+    qa = answer_rag_question(req.query, chunks)
+    return {"query": req.query, "retrieved_chunks": chunks, "qa_answer": qa}
 
 
 @app.get("/api/retrain/queue")
@@ -618,4 +655,71 @@ def export_yolo_dataset() -> Dict[str, Any]:
         "data_yaml_path": str(yaml_path),
         "train_command": f"yolo detect train data={yaml_path.as_posix()} model=yolov8n.pt epochs=25 imgsz=640",
         "data_yaml_preview": yaml_text,
+    }
+
+
+@app.get("/api/retrain/export-zip")
+def export_yolo_dataset_zip() -> StreamingResponse:
+    """Package queued images/, labels/, and data.yaml into a downloadable YOLOv8 dataset zip."""
+    buf = io.BytesIO()
+    yaml_text = (
+        "path: .\n"
+        "train: images\n"
+        "val: images\n"
+        "names:\n"
+        "  0: Hairline Scratch\n"
+        "  1: Micro-Crack\n"
+        "  2: Surface Burr\n"
+    )
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("data.yaml", yaml_text)
+        zf.writestr("images/.gitkeep", "")
+        zf.writestr("labels/.gitkeep", "")
+        for img_path in sorted(RETRAIN_DIR.glob("*.jpg")):
+            zf.write(img_path, arcname=f"images/{img_path.name}")
+            lbl_path = RETRAIN_DIR / f"{img_path.stem}.txt"
+            if lbl_path.exists():
+                zf.write(lbl_path, arcname=f"labels/{lbl_path.name}")
+            else:
+                zf.writestr(f"labels/{img_path.stem}.txt", "")
+    buf.seek(0)
+    return StreamingResponse(
+        buf,
+        media_type="application/zip",
+        headers={"Content-Disposition": 'attachment; filename="ai_factory_yolo_dataset.zip"'},
+    )
+
+
+@app.post("/api/demo/reset")
+def reset_demo_state(db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """
+    Safely wipe runtime mutations, restore the 4 base OEM manuals in the RAG store,
+    clear temporary snapshots and retrain queue files, and re-seed pristine Shift 6 metrics.
+    """
+    # 1. Clear SQLite tables cleanly without breaking open DB file handles
+    db.query(FeedbackLog).delete()
+    db.query(WorkOrder).delete()
+    db.query(Inspection).delete()
+    db.commit()
+
+    # 2. Clear temporary snapshots (keep baseline seed images or let seed recreate them) & retrain queue
+    seed_keep = {"snap_seed_wo118.jpg", "snap_seed_clean.jpg", "snap_seed_line03.jpg"}
+    for f in SNAPSHOT_DIR.glob("*"):
+        if f.is_file() and f.name not in seed_keep:
+            f.unlink(missing_ok=True)
+    for f in RETRAIN_DIR.glob("*"):
+        if f.is_file():
+            f.unlink(missing_ok=True)
+
+    # 3. Reset RAG vector store (ChromaDB + TF-IDF) back to the 4 base OEM manuals
+    rag_state = rag_engine.reset_to_baseline()
+
+    # 4. Re-seed baseline 6 shifts + #WO-118
+    seed_database_if_empty(db)
+
+    return {
+        "status": "reset",
+        "message": "Demo reset to pristine baseline state (1,420 Units, #WO-118 OPEN).",
+        "rag": rag_state,
+        "dashboard": _build_dashboard_payload(db),
     }

@@ -1,16 +1,30 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Camera,
   CheckCircle2,
   Loader2,
   Play,
+  Radio,
   RefreshCw,
   ShieldAlert,
+  Sliders,
   Sparkles,
   Upload,
 } from 'lucide-react';
 import { resolveStorageUrl } from '../api';
+
+const SENSITIVITY_LEVELS = [
+  { key: 'low', label: 'Low', hint: 'Strict (rejects indoor glare & shadows)' },
+  { key: 'medium', label: 'Medium', hint: 'Balanced (recommended default)' },
+  { key: 'high', label: 'High', hint: 'Sensitive (catches faint hairline scratches)' },
+];
+
+const LINE_PRESETS = {
+  'Press Line-02': { sku: 'AL-PLATE-44', batch: 'B-409' },
+  'Line-01': { sku: 'PCB-CTRL-V3', batch: 'B-506' },
+  'Line-03': { sku: 'AL-FLANGE-20', batch: 'B-412' },
+};
 
 export default function InspectionStream({
   inputMode,
@@ -20,7 +34,9 @@ export default function InspectionStream({
   onUpload,
 }) {
   const [selectedLine, setSelectedLine] = useState('Press Line-02');
+  const [sensitivityIdx, setSensitivityIdx] = useState(1); // 0=low, 1=medium, 2=high
   const [autoCycle, setAutoCycle] = useState(false);
+  const [autoScanWebcam, setAutoScanWebcam] = useState(false);
   const [webcamActive, setWebcamActive] = useState(false);
   const [webcamError, setWebcamError] = useState('');
   const [uploadFile, setUploadFile] = useState(null);
@@ -32,6 +48,18 @@ export default function InspectionStream({
   const streamRef = useRef(null);
   const canvasRef = useRef(null);
 
+  const sensitivityObj = SENSITIVITY_LEVELS[sensitivityIdx] || SENSITIVITY_LEVELS[1];
+  const sensitivity = sensitivityObj.key;
+
+  const handleLineChange = (newLine) => {
+    setSelectedLine(newLine);
+    const preset = LINE_PRESETS[newLine];
+    if (preset) {
+      setUploadSku(preset.sku);
+      setUploadBatch(preset.batch);
+    }
+  };
+
   // Manage live webcam stream lifecycle
   useEffect(() => {
     if (inputMode !== 'webcam') {
@@ -40,6 +68,7 @@ export default function InspectionStream({
         streamRef.current = null;
       }
       setWebcamActive(false);
+      setAutoScanWebcam(false);
       setWebcamError('');
       return;
     }
@@ -63,9 +92,10 @@ export default function InspectionStream({
         setWebcamActive(true);
       } catch (err) {
         setWebcamError(
-          'Camera permission denied or no USB/webcam detected. Switch to Simulator or Upload Image mode.'
+          'Camera permission denied or no webcam found. Use Simulator quick buttons below or Upload Image mode.'
         );
         setWebcamActive(false);
+        setAutoScanWebcam(false);
       }
     }
     startCam();
@@ -78,6 +108,43 @@ export default function InspectionStream({
       }
     };
   }, [inputMode]);
+
+  const handleCaptureWebcam = useCallback(() => {
+    if (!videoRef.current || !canvasRef.current || !webcamActive) return;
+    const video = videoRef.current;
+    const canvas = canvasRef.current;
+    canvas.width = video.videoWidth || 960;
+    canvas.height = video.videoHeight || 600;
+    if (canvas.width === 0 || canvas.height === 0) return;
+
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) return;
+        const fd = new FormData();
+        fd.append('image', blob, 'webcam_capture.jpg');
+        fd.append('machine_line', selectedLine);
+        fd.append('sku', uploadSku);
+        fd.append('batch_id', uploadBatch);
+        fd.append('sensitivity', sensitivity);
+        onUpload(fd);
+      },
+      'image/jpeg',
+      0.92
+    );
+  }, [webcamActive, selectedLine, uploadSku, uploadBatch, sensitivity, onUpload]);
+
+  // Continuous Auto-Scan (every 3s) for Live Webcam Mode
+  useEffect(() => {
+    if (!autoScanWebcam || !webcamActive || inputMode !== 'webcam') return;
+    const timer = setInterval(() => {
+      if (!isInspecting) {
+        handleCaptureWebcam();
+      }
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [autoScanWebcam, webcamActive, inputMode, isInspecting, handleCaptureWebcam]);
 
   // Live conveyor auto-cycle in Simulator Mode
   useEffect(() => {
@@ -92,35 +159,12 @@ export default function InspectionStream({
     let idx = 0;
     const timer = setInterval(() => {
       if (!isInspecting) {
-        onSimulate(cyclePool[idx % cyclePool.length]);
+        onSimulate({ ...cyclePool[idx % cyclePool.length], sensitivity });
         idx += 1;
       }
     }, 3800);
     return () => clearInterval(timer);
-  }, [autoCycle, inputMode, isInspecting, onSimulate]);
-
-  const handleCaptureWebcam = () => {
-    if (!videoRef.current || !canvasRef.current) return;
-    const video = videoRef.current;
-    const canvas = canvasRef.current;
-    canvas.width = video.videoWidth || 960;
-    canvas.height = video.videoHeight || 600;
-    const ctx = canvas.getContext('2d');
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    canvas.toBlob(
-      (blob) => {
-        if (!blob) return;
-        const fd = new FormData();
-        fd.append('image', blob, 'webcam_capture.jpg');
-        fd.append('machine_line', selectedLine);
-        fd.append('sku', uploadSku);
-        fd.append('batch_id', uploadBatch);
-        onUpload(fd);
-      },
-      'image/jpeg',
-      0.92
-    );
-  };
+  }, [autoCycle, inputMode, isInspecting, sensitivity, onSimulate]);
 
   const handleFileChange = (e) => {
     const f = e.target.files?.[0];
@@ -129,6 +173,12 @@ export default function InspectionStream({
     setUploadPreview(URL.createObjectURL(f));
   };
 
+  useEffect(() => {
+    return () => {
+      if (uploadPreview) URL.revokeObjectURL(uploadPreview);
+    };
+  }, [uploadPreview]);
+
   const handleUploadSubmit = () => {
     if (!uploadFile) return;
     const fd = new FormData();
@@ -136,16 +186,27 @@ export default function InspectionStream({
     fd.append('machine_line', selectedLine);
     fd.append('sku', uploadSku);
     fd.append('batch_id', uploadBatch);
+    fd.append('sensitivity', sensitivity);
     onUpload(fd);
+  };
+
+  const triggerSimulate = (defectType, lineOverride = null) => {
+    onSimulate({
+      machine_line: lineOverride || selectedLine,
+      defect_type: defectType,
+      sensitivity,
+    });
   };
 
   const isDefect = latestInspection && latestInspection.defect_type !== 'CLEAN';
   const snapshotUrl = latestInspection?.snapshot_url
     ? resolveStorageUrl(latestInspection.snapshot_url)
     : '';
+  const ocrStatus = latestInspection?.ocr?.ocr_status || 'OCR Matched';
+  const isFallbackOcr = ocrStatus === 'Manual/Fallback';
 
   return (
-    <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 sm:p-5 flex flex-col gap-4">
+    <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-4 sm:p-5 flex flex-col gap-3.5">
       {/* Header Row */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
@@ -153,8 +214,8 @@ export default function InspectionStream({
             1. Live Inspection Stream &amp; OCR Extraction (CAM-01)
           </h2>
           <p className="text-xs text-slate-500">
-            Engine: {latestInspection?.ocr?.vision_engine || 'YOLOv8 / OpenCV Morphology'} +{' '}
-            {latestInspection?.ocr?.engine || 'EasyOCR Traceability'}
+            Engine: {latestInspection?.ocr?.vision_engine || 'YOLOv8 + Adaptive OpenCV'} • OCR:{' '}
+            {latestInspection?.ocr?.engine || 'EasyOCR / Regex'}
           </p>
         </div>
 
@@ -179,13 +240,53 @@ export default function InspectionStream({
         </span>
       </div>
 
+      {/* Venue Lighting Sensitivity Slider Bar (Active Across All Modes) */}
+      <div className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <Sliders className="w-4 h-4 text-blue-600 shrink-0" />
+          <span className="text-xs font-bold text-slate-800">Detection Sensitivity:</span>
+          <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-800 text-[11px] font-bold uppercase">
+            {sensitivityObj.label}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2.5 flex-1 min-w-[200px] max-w-sm">
+          {SENSITIVITY_LEVELS.map((lvl, idx) => (
+            <button
+              key={lvl.key}
+              type="button"
+              onClick={() => setSensitivityIdx(idx)}
+              className={`text-[11px] font-semibold px-1.5 py-0.5 rounded transition ${
+                sensitivityIdx === idx ? 'text-blue-700 bg-blue-50' : 'text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              {lvl.label}
+            </button>
+          ))}
+          <input
+            type="range"
+            min={0}
+            max={2}
+            step={1}
+            value={sensitivityIdx}
+            onChange={(e) => setSensitivityIdx(Number(e.target.value))}
+            aria-label="Detection Sensitivity"
+            className="flex-1 h-1.5 bg-slate-300 rounded-lg appearance-none cursor-pointer accent-blue-600"
+          />
+        </div>
+
+        <span className="text-[11px] text-slate-500 hidden sm:inline">
+          {sensitivityObj.hint}
+        </span>
+      </div>
+
       {/* Mode-Specific Controls */}
       {inputMode === 'simulator' && (
         <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 border border-slate-200 rounded-lg p-2.5">
           <div className="flex flex-wrap items-center gap-2">
             <select
               value={selectedLine}
-              onChange={(e) => setSelectedLine(e.target.value)}
+              onChange={(e) => handleLineChange(e.target.value)}
               className="text-xs font-semibold bg-white border border-slate-300 rounded-md px-2.5 py-1.5 text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500"
             >
               <option value="Press Line-02">Press Line-02 (AL-PLATE-44)</option>
@@ -196,9 +297,7 @@ export default function InspectionStream({
             <button
               type="button"
               disabled={isInspecting}
-              onClick={() =>
-                onSimulate({ machine_line: selectedLine, defect_type: 'Hairline Scratch' })
-              }
+              onClick={() => triggerSimulate('Hairline Scratch')}
               className="px-2.5 py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-semibold flex items-center gap-1.5 transition"
             >
               {isInspecting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
@@ -208,31 +307,25 @@ export default function InspectionStream({
             <button
               type="button"
               disabled={isInspecting}
-              onClick={() =>
-                onSimulate({ machine_line: 'Press Line-02', defect_type: 'Hairline Scratch' })
-              }
+              onClick={() => triggerSimulate('Hairline Scratch', 'Press Line-02')}
               className="px-2.5 py-1.5 rounded-md bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-xs font-semibold transition"
             >
-              Inject Scratch Defect (Demo)
+              Inject Scratch Defect
             </button>
 
             <button
               type="button"
               disabled={isInspecting}
-              onClick={() =>
-                onSimulate({ machine_line: 'Line-03', defect_type: 'Micro-Crack' })
-              }
+              onClick={() => triggerSimulate('Micro-Crack', 'Line-03')}
               className="px-2.5 py-1.5 rounded-md bg-amber-600 hover:bg-amber-700 disabled:opacity-60 text-white text-xs font-semibold transition"
             >
-              Inject Micro-Crack (Demo)
+              Inject Micro-Crack
             </button>
 
             <button
               type="button"
               disabled={isInspecting}
-              onClick={() =>
-                onSimulate({ machine_line: selectedLine, defect_type: 'CLEAN' })
-              }
+              onClick={() => triggerSimulate('CLEAN')}
               className="px-2.5 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold transition"
             >
               Run Clean Part
@@ -256,21 +349,48 @@ export default function InspectionStream({
 
       {inputMode === 'webcam' && (
         <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 flex flex-col gap-2.5">
+          {/* Active Line Preset + Webcam Capture & Auto-Scan Controls */}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs font-semibold text-slate-700">
-              <Camera className="w-4 h-4 text-blue-600" />
-              <span>Live USB / Laptop Camera Inspection</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <Camera className="w-4 h-4 text-blue-600 shrink-0" />
+              <select
+                value={selectedLine}
+                onChange={(e) => handleLineChange(e.target.value)}
+                className="text-xs font-semibold bg-white border border-slate-300 rounded-md px-2 py-1 text-slate-800"
+              >
+                <option value="Press Line-02">Preset: Press Line-02 ({LINE_PRESETS['Press Line-02'].sku})</option>
+                <option value="Line-01">Preset: Line-01 ({LINE_PRESETS['Line-01'].sku})</option>
+                <option value="Line-03">Preset: Line-03 ({LINE_PRESETS['Line-03'].sku})</option>
+              </select>
             </div>
-            <button
-              type="button"
-              disabled={!webcamActive || isInspecting}
-              onClick={handleCaptureWebcam}
-              className="px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-1.5"
-            >
-              {isInspecting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-              Capture &amp; Inspect Frame
-            </button>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={!webcamActive || isInspecting}
+                onClick={handleCaptureWebcam}
+                className="px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm"
+              >
+                {isInspecting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                Capture &amp; Inspect Now
+              </button>
+
+              <button
+                type="button"
+                disabled={!webcamActive}
+                onClick={() => setAutoScanWebcam((prev) => !prev)}
+                className={`px-3 py-1.5 rounded-md text-xs font-bold border flex items-center gap-1.5 transition ${
+                  autoScanWebcam
+                    ? 'bg-emerald-600 text-white border-emerald-700'
+                    : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100 disabled:opacity-50'
+                }`}
+              >
+                <Radio className={`w-3.5 h-3.5 ${autoScanWebcam ? 'animate-pulse' : ''}`} />
+                {autoScanWebcam ? 'Auto-Scan ON (3s)' : 'Continuous Auto-Scan (every 3s)'}
+              </button>
+            </div>
           </div>
+
           {webcamError ? (
             <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-md p-2.5 flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -280,19 +400,59 @@ export default function InspectionStream({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
               <div className="bg-slate-900 rounded-lg overflow-hidden relative aspect-video border border-slate-700">
                 <video ref={videoRef} autoPlay playsInline muted className="w-full h-full object-cover" />
-                <span className="absolute top-2 left-2 px-2 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold">
-                  LIVE FEED
+                <span className="absolute top-2 left-2 px-2 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold flex items-center gap-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                  LIVE WEBCAM
                 </span>
+                {autoScanWebcam && (
+                  <span className="absolute top-2 right-2 px-2 py-0.5 rounded bg-blue-600/90 text-white text-[10px] font-bold">
+                    AUTO-SCAN 3s
+                  </span>
+                )}
               </div>
               <div className="bg-slate-900 rounded-lg overflow-hidden relative aspect-video border border-slate-700 flex items-center justify-center">
                 {snapshotUrl ? (
-                  <img src={snapshotUrl} alt="Latest inspected capture" className="w-full h-full object-contain" />
+                  <img src={snapshotUrl} alt="Latest annotated capture" className="w-full h-full object-contain" />
                 ) : (
                   <span className="text-xs text-slate-400">Capture a frame to view annotated defects</span>
+                )}
+                {isInspecting && (
+                  <div className="absolute inset-0 bg-slate-950/60 flex items-center justify-center">
+                    <Loader2 className="w-6 h-6 animate-spin text-sky-400" />
+                  </div>
                 )}
               </div>
             </div>
           )}
+
+          {/* Quick Fallback Demo Buttons During Live Pitch */}
+          <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-200">
+            <span className="text-[11px] font-semibold text-slate-500 mr-1">Quick Demo Fallback:</span>
+            <button
+              type="button"
+              disabled={isInspecting}
+              onClick={() => triggerSimulate('Hairline Scratch', 'Press Line-02')}
+              className="px-2 py-1 rounded bg-red-50 hover:bg-red-100 border border-red-200 text-red-700 text-[11px] font-semibold"
+            >
+              Inject Scratch Defect
+            </button>
+            <button
+              type="button"
+              disabled={isInspecting}
+              onClick={() => triggerSimulate('Micro-Crack', 'Line-03')}
+              className="px-2 py-1 rounded bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-[11px] font-semibold"
+            >
+              Inject Micro-Crack
+            </button>
+            <button
+              type="button"
+              disabled={isInspecting}
+              onClick={() => triggerSimulate('CLEAN')}
+              className="px-2 py-1 rounded bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700 text-[11px] font-semibold"
+            >
+              Run Clean Part
+            </button>
+          </div>
           <canvas ref={canvasRef} className="hidden" />
         </div>
       )}
@@ -302,7 +462,7 @@ export default function InspectionStream({
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <select
               value={selectedLine}
-              onChange={(e) => setSelectedLine(e.target.value)}
+              onChange={(e) => handleLineChange(e.target.value)}
               className="text-xs font-semibold bg-white border border-slate-300 rounded-md px-2.5 py-1.5"
             >
               <option value="Press Line-02">Press Line-02</option>
@@ -346,9 +506,9 @@ export default function InspectionStream({
         </div>
       )}
 
-      {/* Main Annotated Frame Canvas */}
+      {/* Main Annotated Frame Canvas (for Simulator & Upload modes) */}
       {inputMode !== 'webcam' && (
-        <div className="relative bg-slate-900 rounded-xl overflow-hidden border border-slate-700 aspect-[16/10] flex items-center justify-center">
+        <div className="relative bg-slate-900 rounded-xl overflow-hidden border border-slate-700 h-[255px] xl:h-[285px] flex items-center justify-center">
           {snapshotUrl ? (
             <img
               src={snapshotUrl}
@@ -371,31 +531,48 @@ export default function InspectionStream({
           {latestInspection && (
             <div className="absolute top-2.5 left-2.5 flex items-center gap-2">
               <span className="px-2 py-0.5 rounded bg-slate-950/80 border border-slate-700 text-[11px] font-mono text-slate-200">
-                ID #{latestInspection.id} • Conf {(latestInspection.confidence * 100).toFixed(0)}%
+                ID #{latestInspection.id} • Conf {(latestInspection.confidence * 100).toFixed(0)}% • Sens: {(latestInspection.ocr?.sensitivity || sensitivity).toUpperCase()}
               </span>
             </div>
           )}
         </div>
       )}
 
-      {/* 4 OCR Metadata Boxes */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-        {[
-          { k: 'Batch ID:', v: latestInspection?.batch_id || 'B-409' },
-          { k: 'Serial:', v: latestInspection?.serial_number || 'SN-88412-AL' },
-          { k: 'Machine:', v: latestInspection?.machine_line || 'Press Line-02' },
-          { k: 'SKU:', v: latestInspection?.sku || 'AL-PLATE-44' },
-        ].map((item) => (
-          <div
-            key={item.k}
-            className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2"
+      {/* 4 OCR Metadata Boxes + OCR Status Pill */}
+      <div className="space-y-2">
+        <div className="flex items-center justify-between">
+          <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+            Parallel OCR Traceability Output
+          </span>
+          <span
+            className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+              isFallbackOcr
+                ? 'bg-amber-50 text-amber-800 border-amber-300'
+                : 'bg-sky-50 text-sky-800 border-sky-300'
+            }`}
           >
-            <p className="text-[11px] text-slate-500 font-medium">{item.k}</p>
-            <p className="text-xs sm:text-sm font-bold text-slate-900 font-mono truncate mt-0.5">
-              {item.v}
-            </p>
-          </div>
-        ))}
+            {ocrStatus}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          {[
+            { k: 'Batch ID:', v: latestInspection?.batch_id || 'B-409' },
+            { k: 'Serial:', v: latestInspection?.serial_number || 'SN-88412-AL' },
+            { k: 'Machine:', v: latestInspection?.machine_line || 'Press Line-02' },
+            { k: 'SKU:', v: latestInspection?.sku || 'AL-PLATE-44' },
+          ].map((item) => (
+            <div
+              key={item.k}
+              className="bg-slate-50 border border-slate-200 rounded-lg px-3 py-2"
+            >
+              <p className="text-[11px] text-slate-500 font-medium">{item.k}</p>
+              <p className="text-xs sm:text-sm font-bold text-slate-900 font-mono truncate mt-0.5">
+                {item.v}
+              </p>
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   );

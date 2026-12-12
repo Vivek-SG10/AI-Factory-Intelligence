@@ -99,10 +99,10 @@ def render_synthetic_part(
 
     # Inject physical defect geometry
     if defect_type == "Hairline Scratch":
-        dx = rng.randint(-12, 12)
-        dy = rng.randint(-10, 10)
+        dx = rng.randint(-10, 10)
+        dy = rng.randint(-8, 8)
         pts = np.array(
-            [[255 + dx, 185 + dy], [305 + dx, 204 + dy], [360 + dx, 222 + dy], [412 + dx, 240 + dy]],
+            [[225 + dx, 165 + dy], [275 + dx, 184 + dy], [328 + dx, 202 + dy], [374 + dx, 218 + dy]],
             dtype=np.int32,
         )
         cv2.polylines(img, [pts], False, (48, 44, 42), 3, cv2.LINE_AA)
@@ -111,11 +111,11 @@ def render_synthetic_part(
         dx = rng.randint(-10, 10)
         dy = rng.randint(-8, 8)
         pts = np.array(
-            [[548 + dx, 265 + dy], [575 + dx, 282 + dy], [588 + dx, 308 + dy], [618 + dx, 320 + dy], [634 + dx, 338 + dy]],
+            [[592 + dx, 258 + dy], [620 + dx, 276 + dy], [634 + dx, 304 + dy], [664 + dx, 316 + dy], [680 + dx, 336 + dy]],
             dtype=np.int32,
         )
         cv2.polylines(img, [pts], False, (35, 32, 30), 3, cv2.LINE_AA)
-        cv2.line(img, (575 + dx, 282 + dy), (602 + dx, 272 + dy), (45, 42, 40), 2, cv2.LINE_AA)
+        cv2.line(img, (620 + dx, 276 + dy), (648 + dx, 264 + dy), (45, 42, 40), 2, cv2.LINE_AA)
     elif defect_type == "Surface Burr":
         cx, cy = 315 + rng.randint(-15, 15), 375 + rng.randint(-15, 15)
         cv2.circle(img, (cx, cy), 14, (55, 50, 48), -1)
@@ -129,6 +129,7 @@ def generate_simulator_catalog() -> None:
     ensure_storage_dirs()
     samples = [
         ("line02_scratch.png", "Press Line-02", "AL-PLATE-44", "B-409", "SN-88412-AL", "Hairline Scratch"),
+        ("line02_microcrack.png", "Press Line-02", "AL-PLATE-44", "B-409", "SN-88415-AL", "Micro-Crack"),
         ("line02_burr.png", "Press Line-02", "AL-PLATE-44", "B-409", "SN-88419-AL", "Surface Burr"),
         ("line02_clean.png", "Press Line-02", "AL-PLATE-44", "B-409", "SN-88425-AL", "CLEAN"),
         ("line03_microcrack.png", "Line-03", "AL-FLANGE-20", "B-412", "SN-55109-FL", "Micro-Crack"),
@@ -141,16 +142,8 @@ def generate_simulator_catalog() -> None:
             cv2.imwrite(str(out_p), frame)
 
 
-def seed_database_if_empty(db: Session) -> None:
-    """Populate 6 shifts of realistic factory history + #WO-118 if inspections table is empty."""
-    ensure_storage_dirs()
-    generate_simulator_catalog()
-
-    if db.query(Inspection).count() > 0:
-        return
-
-    now = datetime.now(timezone.utc)
-    # Create canonical Shift 6 snapshot for #WO-118
+def _ensure_baseline_snapshots() -> tuple[dict, dict]:
+    """Ensure baseline seeded snapshot JPEGs exist on disk even if DB already existed."""
     hero_img = render_synthetic_part("Press Line-02", "AL-PLATE-44", "B-409", "SN-88412-AL", "Hairline Scratch", seed_val=7)
     ocr_res = extract_ocr_metadata(
         hero_img,
@@ -158,20 +151,45 @@ def seed_database_if_empty(db: Session) -> None:
         draw_on_img=False,
     )
     vis_res = detect_defects(hero_img, exclude_rois=[tuple(ocr_res["ocr_bbox"])], hint_defect="Hairline Scratch")
-    annotated = vis_res["annotated_image"]
-    extract_ocr_metadata(
-        annotated,
-        defaults={"machine_line": "Press Line-02", "sku": "AL-PLATE-44", "batch_id": "B-409", "serial_number": "SN-88412-AL"},
-        draw_on_img=True,
-    )
-    hero_snap_name = "snap_seed_wo118.jpg"
-    cv2.imwrite(str(SNAPSHOT_DIR / hero_snap_name), annotated)
-    hero_snap_url = f"/storage/snapshots/{hero_snap_name}"
+    hero_snap_path = SNAPSHOT_DIR / "snap_seed_wo118.jpg"
+    if not hero_snap_path.exists():
+        annotated = vis_res["annotated_image"]
+        extract_ocr_metadata(
+            annotated,
+            defaults={"machine_line": "Press Line-02", "sku": "AL-PLATE-44", "batch_id": "B-409", "serial_number": "SN-88412-AL"},
+            draw_on_img=True,
+        )
+        cv2.imwrite(str(hero_snap_path), annotated)
 
-    # Also save a clean snapshot for Line-01 / Line-03 seed records
-    clean_img = render_synthetic_part("Line-01", "PCB-CTRL-V3", "B-501", "SN-20941-CB", "CLEAN", seed_val=11)
-    extract_ocr_metadata(clean_img, defaults={"machine_line": "Line-01", "sku": "PCB-CTRL-V3", "batch_id": "B-501", "serial_number": "SN-20941-CB"}, draw_on_img=True)
-    cv2.imwrite(str(SNAPSHOT_DIR / "snap_seed_clean.jpg"), clean_img)
+    clean_snap_path = SNAPSHOT_DIR / "snap_seed_clean.jpg"
+    if not clean_snap_path.exists():
+        clean_img = render_synthetic_part("Line-01", "PCB-CTRL-V3", "B-501", "SN-20941-CB", "CLEAN", seed_val=11)
+        extract_ocr_metadata(clean_img, defaults={"machine_line": "Line-01", "sku": "PCB-CTRL-V3", "batch_id": "B-501", "serial_number": "SN-20941-CB"}, draw_on_img=True)
+        cv2.imwrite(str(clean_snap_path), clean_img)
+
+    l3_snap_path = SNAPSHOT_DIR / "snap_seed_line03.jpg"
+    if not l3_snap_path.exists():
+        mc_img = render_synthetic_part("Line-03", "AL-FLANGE-20", "B-412", "SN-55109-FL", "Micro-Crack", seed_val=13)
+        mc_ocr = extract_ocr_metadata(mc_img, defaults={"machine_line": "Line-03", "sku": "AL-FLANGE-20", "batch_id": "B-412", "serial_number": "SN-55109-FL"}, draw_on_img=False)
+        mc_vis = detect_defects(mc_img, exclude_rois=[tuple(mc_ocr["ocr_bbox"])], hint_defect="Micro-Crack")
+        mc_annot = mc_vis["annotated_image"]
+        extract_ocr_metadata(mc_annot, defaults={"machine_line": "Line-03", "sku": "AL-FLANGE-20", "batch_id": "B-412", "serial_number": "SN-55109-FL"}, draw_on_img=True)
+        cv2.imwrite(str(l3_snap_path), mc_annot)
+
+    return vis_res, ocr_res
+
+
+def seed_database_if_empty(db: Session) -> None:
+    """Populate 6 shifts of realistic factory history + #WO-118 if inspections table is empty."""
+    ensure_storage_dirs()
+    generate_simulator_catalog()
+    vis_res, ocr_res = _ensure_baseline_snapshots()
+
+    if db.query(Inspection).count() > 0:
+        return
+
+    now = datetime.now(timezone.utc)
+    hero_snap_url = "/storage/snapshots/snap_seed_wo118.jpg"
 
     # Seed Shifts 1..5 defect history + healthy baseline records
     # Line-01: ~2 defects/shift (normal ~1.2/1k)
@@ -183,6 +201,25 @@ def seed_database_if_empty(db: Session) -> None:
 
     inspections_to_add = []
     serial_counter = 88300
+
+    # Add representative Shift 6 PASSED baseline items BEFORE the hero Press Line-02 defect
+    # so the initial dashboard view lands directly on SN-88412-AL / Batch B-409 (#WO-118)
+    for i in range(12):
+        inspections_to_add.append(
+            Inspection(
+                timestamp=now - timedelta(minutes=30 + i * 3),
+                shift=6,
+                machine_line="Line-01" if i % 2 == 0 else "Press Line-02",
+                sku="PCB-CTRL-V3" if i % 2 == 0 else "AL-PLATE-44",
+                batch_id="B-506" if i % 2 == 0 else "B-409",
+                serial_number=f"SN-{88200 + i}-OK",
+                defect_type="CLEAN",
+                confidence=0.99,
+                severity="NONE",
+                snapshot_url="/storage/snapshots/snap_seed_clean.jpg",
+                status="PASSED",
+            )
+        )
 
     for s in range(1, 7):
         shift_base_time = now - timedelta(hours=(6 - s) * 8)
@@ -220,12 +257,12 @@ def seed_database_if_empty(db: Session) -> None:
                     defect_type="Micro-Crack",
                     confidence=0.87,
                     severity="CRITICAL",
-                    snapshot_url="/storage/snapshots/snap_seed_clean.jpg",
+                    snapshot_url="/storage/snapshots/snap_seed_line03.jpg",
                     status="FLAGGED",
                 )
             )
 
-        # Press Line-02 escalating hairline scratches
+        # Press Line-02 escalating hairline scratches (hero item sits last)
         for i in range(l2_counts[s]):
             is_hero = s == 6 and i == l2_counts[s] - 1
             sn = "SN-88412-AL" if is_hero else f"SN-{88390 + s * 10 + i}-AL"
@@ -247,25 +284,6 @@ def seed_database_if_empty(db: Session) -> None:
                     ocr_raw_json=json.dumps(ocr_res) if is_hero else "{}",
                 )
             )
-
-    # Add representative Shift 6 PASSED baseline items so total Shift 6 KPI reads ~1,420 units
-    # (19 Shift 6 defects + 21 logged clean rows + baseline shift counter offset = 1,420 units)
-    for i in range(12):
-        inspections_to_add.append(
-            Inspection(
-                timestamp=now - timedelta(minutes=30 + i * 3),
-                shift=6,
-                machine_line="Line-01" if i % 2 == 0 else "Press Line-02",
-                sku="PCB-CTRL-V3" if i % 2 == 0 else "AL-PLATE-44",
-                batch_id="B-506" if i % 2 == 0 else "B-409",
-                serial_number=f"SN-{88200 + i}-OK",
-                defect_type="CLEAN",
-                confidence=0.99,
-                severity="NONE",
-                snapshot_url="/storage/snapshots/snap_seed_clean.jpg",
-                status="PASSED",
-            )
-        )
 
     db.add_all(inspections_to_add)
     db.commit()

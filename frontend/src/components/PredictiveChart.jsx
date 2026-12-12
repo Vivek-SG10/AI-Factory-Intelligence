@@ -57,8 +57,8 @@ export default function PredictiveChart({ predictive }) {
       </div>
 
       {/* Chart + Cluster Summary Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
-        <div className="lg:col-span-7 h-56 w-full">
+      <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-center">
+        <div className="md:col-span-7 h-48 w-full min-w-0">
           <ResponsiveContainer width="100%" height="100%">
             <ComposedChart data={series} margin={{ top: 14, right: 12, left: -16, bottom: 2 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
@@ -128,7 +128,7 @@ export default function PredictiveChart({ predictive }) {
           </ResponsiveContainer>
         </div>
 
-        <div className="lg:col-span-5 bg-slate-50 border border-slate-200 rounded-xl p-3.5 flex flex-col gap-2">
+        <div className="md:col-span-5 bg-slate-50 border border-slate-200 rounded-xl p-3 flex flex-col gap-1.5 min-w-0">
           <p className="text-xs font-bold text-slate-900 uppercase tracking-wide">
             Cluster Match
           </p>

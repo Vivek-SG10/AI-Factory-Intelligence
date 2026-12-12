@@ -1,4 +1,4 @@
-"""Stage 3: Local RAG Knowledge Store (ChromaDB if available + TF-IDF Cosine Vector Store)."""
+"""Stage 3: Local RAG Knowledge Store (ChromaDB + TF-IDF Hybrid with Live Self-Learning)."""
 from __future__ import annotations
 
 import json
@@ -8,7 +8,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-import numpy as np
 from sklearn.feature_extraction.text import HashingVectorizer, TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
@@ -78,7 +77,13 @@ class LocalRagEngine:
             if len(body) < 35:
                 return
             sec_match = re.search(r"(Section\s+[\d.]+|Shift-\d+\s+Fix\s+Log\s+#\d+)", current_heading, re.IGNORECASE)
-            section_code = sec_match.group(1) if sec_match else current_heading[:48]
+            if not sec_match and len(body) < 280:
+                return  # Skip document preamble header before first section
+            if sec_match:
+                prefix = doc_title.split("—")[0].strip().split("3-Axis")[0].strip()
+                section_code = f"{prefix} {sec_match.group(1)}" if "Section" in sec_match.group(1) else sec_match.group(1)
+            else:
+                section_code = current_heading[:64].strip()
             chunk_id = f"{path.stem}__{len(chunks) + 1}"
             is_verified = "fix log" in current_heading.lower() or "verified_fix" in body.lower()
             chunks.append(
@@ -90,6 +95,7 @@ class LocalRagEngine:
                     "heading": current_heading,
                     "content": body,
                     "is_verified_fix": is_verified,
+                    "is_new_verified_fix": False,
                     "priority_weight": 1.25 if is_verified else 1.0,
                     "created_at": datetime.now(timezone.utc).isoformat(),
                 }
@@ -125,10 +131,13 @@ class LocalRagEngine:
                     documents=corpus,
                     metadatas=[
                         {
-                            "source_file": d["source_file"],
-                            "section": d["section"],
-                            "is_verified_fix": bool(d["is_verified_fix"]),
-                            "priority_weight": float(d["priority_weight"]),
+                            "source_file": str(d["source_file"]),
+                            "section": str(d["section"]),
+                            "is_verified_fix": bool(d.get("is_verified_fix", False)),
+                            "is_new_verified_fix": bool(d.get("is_new_verified_fix", False)),
+                            "priority_weight": float(d.get("priority_weight", 1.0)),
+                            "machine_line": str(d.get("machine_line", "")),
+                            "defect_type": str(d.get("defect_type", "")),
                         }
                         for d in self.documents
                     ],
@@ -141,6 +150,8 @@ class LocalRagEngine:
             try:
                 self.documents = json.loads(DOCS_JSON.read_text(encoding="utf-8"))
                 if self.documents:
+                    for d in self.documents:
+                        d.setdefault("is_new_verified_fix", d.get("source_file") == "Live_Self_Learning_Memory.md")
                     self._rebuild_vectors()
                     return
             except Exception:
@@ -154,6 +165,19 @@ class LocalRagEngine:
                 docs.extend(self._chunk_markdown(md_file))
         self.documents = docs
         self._rebuild_vectors()
+
+    def reset_to_baseline(self) -> Dict[str, Any]:
+        """Clear any live verified fixes from ChromaDB + JSON index and restore base OEM manuals."""
+        if self._chroma_collection is not None:
+            try:
+                existing = self._chroma_collection.get()
+                ids = existing.get("ids") or []
+                if ids:
+                    self._chroma_collection.delete(ids=ids)
+            except Exception as exc:
+                logger.warning("Chroma collection clear warning: %s", exc)
+        self.rebuild_from_markdown()
+        return self.list_documents()
 
     def retrieve(
         self,
@@ -182,12 +206,17 @@ class LocalRagEngine:
             if machine_line and machine_line.lower() in text_blob:
                 domain_boost += 0.12
             if defect_type and defect_type.lower() in text_blob:
-                domain_boost += 0.14
+                domain_boost += 0.18
+            if doc.get("is_new_verified_fix") and (
+                (defect_type and defect_type.lower() in text_blob) or base_sim >= 0.12
+            ):
+                domain_boost += 0.28  # Boost live technician fixes when defect or query content matches
 
             weighted_score = (base_sim + domain_boost) * float(doc.get("priority_weight", 1.0))
             scored.append({**doc, "score": round(weighted_score, 4)})
 
-        scored.sort(key=lambda d: d["score"], reverse=True)
+        # Break ties in favor of newest live-verified fixes
+        scored.sort(key=lambda d: (d["score"], 1 if d.get("is_new_verified_fix") else 0, d.get("created_at", "")), reverse=True)
         return scored[:top_k]
 
     def upsert_verified_fix(
@@ -205,6 +234,7 @@ class LocalRagEngine:
         existing_verified = [d for d in self.documents if d.get("is_verified_fix")]
         fix_num = 90 + len(existing_verified) + 1
         doc_id = f"verified_fix__{work_order_code.strip('#')}_{fix_num}"
+        clean_notes = (technician_notes or "").strip() or "Confirmed resolution and verified 5 clean test units."
         steps_md = "\n".join(f"{i + 1}. {s}" for i, s in enumerate(repair_steps))
         content = (
             f"## Operator Verified Fix #{fix_num} — {work_order_code} ({machine_line})\n"
@@ -212,7 +242,7 @@ class LocalRagEngine:
             f"- **SKU / Batch:** {sku} | Batch {batch_id}\n"
             f"- **Defect Type:** {defect_type}\n"
             f"- **Verified Root Cause:** {root_cause}\n"
-            f"- **Technician Notes:** {technician_notes or 'Confirmed resolution and verified 5 clean test units.'}\n"
+            f"- **Technician Repair Action:** {clean_notes}\n"
             f"**Verified Steps:**\n{steps_md}"
         )
         new_doc = {
@@ -223,10 +253,16 @@ class LocalRagEngine:
             "heading": f"Operator Verified Fix #{fix_num} — {machine_line} / {defect_type}",
             "content": content,
             "is_verified_fix": True,
-            "priority_weight": 1.65,  # Boosted retrieval weight for verified floor fixes
+            "is_new_verified_fix": True,
+            "priority_weight": 2.2,
+            "machine_line": machine_line,
+            "sku": sku,
+            "defect_type": defect_type,
+            "batch_id": batch_id,
+            "work_order_code": work_order_code,
+            "technician_notes": clean_notes,
             "created_at": datetime.now(timezone.utc).isoformat(),
         }
-        # Replace if same work_order_code already logged, else append
         self.documents = [d for d in self.documents if d["id"] != doc_id]
         self.documents.append(new_doc)
         self._rebuild_vectors()
@@ -234,13 +270,32 @@ class LocalRagEngine:
 
     def list_documents(self) -> Dict[str, Any]:
         verified_fixes = [d for d in self.documents if d.get("is_verified_fix")]
+        new_verified_fixes = [d for d in self.documents if d.get("is_new_verified_fix")]
         manual_chunks = [d for d in self.documents if not d.get("is_verified_fix")]
+
+        manual_counts: Dict[str, int] = {}
+        for d in self.documents:
+            src = d.get("source_file", "Unknown")
+            manual_counts[src] = manual_counts.get(src, 0) + 1
+        manual_summary = [
+            {"source_file": k, "chunk_count": v, "is_live_memory": k == "Live_Self_Learning_Memory.md"}
+            for k, v in manual_counts.items()
+        ]
+
+        # Sort so newly verified live fixes appear at the very top of the Knowledge Base tab
+        ordered = sorted(
+            self.documents,
+            key=lambda d: (1 if d.get("is_new_verified_fix") else 0, 1 if d.get("is_verified_fix") else 0, d.get("created_at", "")),
+            reverse=True,
+        )
         return {
             "total_chunks": len(self.documents),
             "manual_chunks_count": len(manual_chunks),
             "verified_fixes_count": len(verified_fixes),
+            "new_verified_fixes_count": len(new_verified_fixes),
+            "manual_summary": manual_summary,
             "vector_backend": "ChromaDB + TF-IDF Hybrid" if self._chroma_collection is not None else "Persistent TF-IDF Vector Index",
-            "documents": list(reversed(self.documents)),
+            "documents": ordered,
         }
 
 

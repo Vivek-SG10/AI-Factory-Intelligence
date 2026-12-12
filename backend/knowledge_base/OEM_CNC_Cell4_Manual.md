@@ -12,16 +12,16 @@
 
 ---
 
-## Section 3.4: Micro-Crack, Tool Chatter & Spindle Vibration Diagnostics
+## Section 3.4: Micro-Crack, Tool Chatter, Spindle Vibration & Feed-Rate Calibration
 **Symptom Pattern:** Jagged micro-cracks near bore edges, stepped chatter ripples on machined flanges, or sharp stress-riser hairline fractures (`Micro-Crack`) concentrated on one machining fixture.
 
 **Root Causes:**
-- High-frequency spindle bearing vibration or unbalanced collet chuck causing cyclical impact stress.
-- Worn carbide end-mill cutting edge (flank wear > `0.25 mm`) inducing localized work-hardening and micro-cracking.
+- High-frequency spindle bearing vibration (`> 4.5 mm/s RMS`) or unbalanced collet chuck causing cyclical impact stress.
+- Aggressive feed-rate drift or worn carbide end-mill cutting edge (flank wear > `0.25 mm`) inducing localized work-hardening and micro-cracking.
 - Fixture clamping over-torque or loose dowel locating pin causing harmonic chatter during pass.
 
 **Standard Step-by-Step Repair Procedure (SOP-CNC-14):**
 1. **Engage LOTO** and verify spindle rotation is completely stopped before opening cell door.
-2. **Inspect Cutting Tool & Collet Runout:** Remove toolholder, clean ER collet taper with isopropyl wipe, inspect carbide flutes for edge chipping/flank wear, and replace insert if worn. Measure runout with dial test indicator (must be `< 0.01 mm`).
-3. **Verify Fixture Clamping & Coolant Flow:** Check pneumatic clamp pressure (`6.0 bar +/- 0.2 bar`) and clear flood coolant nozzles aimed at cut zone to prevent thermal micro-cracking.
+2. **Inspect Spindle Bearing Vibration & Collet Runout:** Remove toolholder, clean ER collet taper with isopropyl wipe, inspect carbide flutes for edge chipping/flank wear, and replace insert if worn. Measure runout with dial test indicator (must be `< 0.01 mm`) and verify spindle vibration `< 3.0 mm/s RMS`.
+3. **Feed-Rate Recalibration & Coolant Flow:** Recalibrate roughing/finishing feed rate down by `15%` (from `1,200 mm/min` to `1,020 mm/min`), verify pneumatic fixture clamp pressure (`6.0 bar +/- 0.2 bar`), and flush flood coolant nozzles to eliminate thermal micro-cracking.
 4. **Trial Cut & Vision Check:** Execute dry single-block check, machine `3` test parts, and confirm `0` micro-crack alerts on inspection console before releasing cell to auto-cycle.

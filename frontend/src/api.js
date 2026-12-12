@@ -69,4 +69,18 @@ export const api = {
   getRetrainQueue: () => request('/api/retrain/queue'),
   exportYoloDataset: () =>
     request('/api/retrain/export', { method: 'POST' }),
+  downloadYoloDatasetZip: async () => {
+    const res = await fetch(`${API_BASE}/api/retrain/export-zip`);
+    if (!res.ok) throw new Error(`Export failed (${res.status})`);
+    const blob = await res.blob();
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'ai_factory_yolo_dataset.zip';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.URL.revokeObjectURL(url);
+  },
+  resetDemo: () => request('/api/demo/reset', { method: 'POST' }),
 };
